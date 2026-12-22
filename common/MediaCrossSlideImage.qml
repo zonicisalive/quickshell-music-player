@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Effects
 import Qt5Compat.GraphicalEffects as GE
+import "../common"
 
 // Direction-aware cross-slide cover art. On `source` change the incoming art
 // slides in from one side while the outgoing art slides out the other:
@@ -28,6 +29,7 @@ Rectangle {
     property real blurMax: 32
     property real saturation: 1
     property bool animateChanges: true
+    property int slideDuration: Appearance.animation.elementMoveFast.duration
 
     radius: artRadius
     color: "transparent"
@@ -71,12 +73,17 @@ Rectangle {
         if (!root._waitingForReady || !root._pendingSrc.length)
             return
 
-        if (liveLayer.status !== Image.Ready) {
+        const next = root.outLayer
+        if (next.status !== Image.Ready) {
             return
         }
 
         root._waitingForReady = false
-        liveLayer.visible = true
+        root.outLayer = root.liveLayer
+        root.liveLayer = next
+        next.x = Appearance.animationsEnabled ? root.slideDirection * root.width : 0
+        next.opacity = Appearance.animationsEnabled ? 0 : 1
+        next.visible = true
         root._prevSrc = root._pendingSrc
         root._prevKey = root._pendingKey
         root._pendingSrc = ""
@@ -92,14 +99,16 @@ Rectangle {
         }
     }
 
-    // Live (incoming) cover. No binding on `source` — set imperatively so the
-    // transition handler fully controls when the new art appears.
-    Image {
-        id: liveLayer
+    // Two pictures that take turns: one is shown, and the next cover loads in the
+    // other, unseen, so the old one stays up until the new one can slide in. No
+    // binding on `source`: set imperatively, so the transition handler fully
+    // controls when the new art appears.
+    property Image liveLayer: layerA
+    property Image outLayer: layerB
+
+    component Layer: Image {
         width: root.width
         height: root.height
-        x: 0
-        y: 0
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
         cache: false
@@ -108,7 +117,7 @@ Rectangle {
         visible: false
         // Players ship cover art at native resolution (often 1000px+). Bound the
         // decode to what is actually drawn, or every track change allocates the
-        // full bitmap twice (live + outgoing snapshot).
+        // full bitmap.
         sourceSize.width: Math.max(1, Math.round(root.width * 2))
         sourceSize.height: Math.max(1, Math.round(root.height * 2))
         onStatusChanged: root._startTransitionWhenReady()
@@ -120,30 +129,8 @@ Rectangle {
             saturation: root.saturation
         }
     }
-
-    // Snapshot of the previous art, only visible during a transition.
-    Image {
-        id: outLayer
-        width: root.width
-        height: root.height
-        x: 0
-        y: 0
-        fillMode: Image.PreserveAspectCrop
-        asynchronous: true
-        cache: false
-        smooth: true
-        mipmap: true
-        visible: false
-        sourceSize.width: Math.max(1, Math.round(root.width * 2))
-        sourceSize.height: Math.max(1, Math.round(root.height * 2))
-        layer.enabled: root.effectEnabled
-        layer.effect: MultiEffect {
-            blurEnabled: root.blurEnabled
-            blur: root.blur
-            blurMax: root.blurMax
-            saturation: root.saturation
-        }
-    }
+    Layer { id: layerA }
+    Layer { id: layerB }
 
     Rectangle {
         anchors.fill: parent
@@ -165,38 +152,38 @@ Rectangle {
         property int dir: root.slideDirection
 
         NumberAnimation {
-            target: liveLayer
+            target: root.liveLayer
             property: "x"
             from: slide.dir * root.width
             to: 0
-            duration: Appearance.animation.elementMoveFast.duration
+            duration: root.slideDuration
             easing.type: Appearance.animation.elementMoveFast.type
             easing.bezierCurve: Appearance.animation.elementMoveFast.bezierCurve
         }
         NumberAnimation {
-            target: liveLayer
+            target: root.liveLayer
             property: "opacity"
             from: 0
             to: 1
-            duration: Appearance.animation.elementMoveFast.duration
+            duration: root.slideDuration
             easing.type: Appearance.animation.elementMoveFast.type
             easing.bezierCurve: Appearance.animation.elementMoveFast.bezierCurve
         }
         NumberAnimation {
-            target: outLayer
+            target: root.outLayer
             property: "x"
             from: 0
             to: -slide.dir * root.width
-            duration: Appearance.animation.elementMoveFast.duration
+            duration: root.slideDuration
             easing.type: Appearance.animation.elementMoveFast.type
             easing.bezierCurve: Appearance.animation.elementMoveFast.bezierCurve
         }
         NumberAnimation {
-            target: outLayer
+            target: root.outLayer
             property: "opacity"
             from: 1
             to: 0
-            duration: Appearance.animation.elementMoveFast.duration
+            duration: root.slideDuration
             easing.type: Appearance.animation.elementMoveFast.type
             easing.bezierCurve: Appearance.animation.elementMoveFast.bezierCurve
         }
@@ -251,20 +238,13 @@ Rectangle {
             root._waitingForReady = false
             return
         }
-        // Snapshot previous art into the outgoing layer, load the new art in the
-        // live layer, then cross-slide only once the incoming image is ready.
+        // Load the new art in the hidden layer, and cross-slide once it is ready.
         slide.stop()
-        outLayer.source = root._prevSrc
-        outLayer.x = 0
-        outLayer.opacity = 1
-        outLayer.visible = true
-        liveLayer.visible = false
-        liveLayer.source = src
-        liveLayer.x = root.slideDirection * root.width
-        liveLayer.opacity = 0
         root._pendingSrc = src
         root._pendingKey = key
         root._waitingForReady = true
+        outLayer.visible = false
+        outLayer.source = src
         root._startTransitionWhenReady()
     }
 

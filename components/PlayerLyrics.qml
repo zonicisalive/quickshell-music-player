@@ -4,8 +4,6 @@ import QtQuick
 import QtQuick.Layouts
 import Qt5Compat.GraphicalEffects as GE
 import "../common"
-import "../common"
-import "../common"
 import "../services"
 import "lyricsProfiles.js" as LyricsProfiles
 
@@ -19,6 +17,13 @@ Item {
     property int lineSpacing: 12
 
     property int baseSize: Appearance.font.pixelSize.normal
+    // Multiplies every lyric size, sheet and lyric-edit alike, so a host can let
+    // the reader size the text.
+    property real sizeScale: 1.0
+    // Ceiling for the lyric-edit stage, in pixels. It sizes type from the stage
+    // height, which on a full screen lands far past the glyph cache's clean
+    // range and frays thin strokes. 0 leaves it uncapped.
+    property real kineticMaxSize: 0
     property real activeScale: 1.18
 
     // ── Style profile ───────────────────────────────────────────────────────
@@ -26,8 +31,10 @@ Item {
     // restyling is a matter of picking another one — or describing a "custom"
     // one in the config. The theme profile reproduces the original look.
     readonly property var style: LyricsProfiles.resolve(
-        Config.options?.media?.lyricsStyle ?? "default",
+        curtain.name || curtain.wanted,
         Config.options?.media?.lyricsCustomStyle ?? ({}))
+
+    StyleCurtain { id: curtain }
 
     // Display faces ship with the shell, so a profile never silently falls back
     // to whatever serif or script the system happens to have.
@@ -79,8 +86,24 @@ Item {
     readonly property var glowStyle: root.style.glow ?? null
     readonly property color glowColor: root.styleColor(root.glowStyle?.color ?? "theme")
     readonly property bool outlineEcho: root.style.echo === "outline"
-    // Lyric-edit mode swaps the scrolling sheet for KineticLyrics.
-    readonly property bool kinetic: root.style.mode === "kinetic"
+    // Folio swaps the scrolling sheet for a page it draws itself.
+    readonly property bool paged: root.style.mode === "page"
+    // Whether the lyrics fill the whole area instead of scrolling as a sheet:
+    // the lyric-edit mode (KineticLyrics) or a page (FolioLyrics).
+    readonly property bool kinetic: root.style.mode === "kinetic" || root.paged
+    // Room a page keeps clear at its edges, for controls laid over it.
+    property real pageTopInset: 0
+    property real pageBottomInset: 0
+    // The song, for a page's title card and printed cover. Hosts that have the
+    // cover as a local file pass it in.
+    property string songTitle: MprisController.activePlayer?.trackTitle ?? ""
+    property string songArtist: MprisController.activePlayer?.trackArtist ?? ""
+    property string songArt: ""
+    // 1 when the next song comes in from the right, -1 from the left.
+    property int songWay: 1
+    // The page's two tones right now, for those controls to match.
+    readonly property color pageInk: stageLoader.item?.ink ?? root.activeColor
+    readonly property color pagePaper: stageLoader.item?.paper ?? "transparent"
     readonly property var lineGlowStyle: root.style.lineGlow ?? null
     // Display faces read smaller than the UI font at the same pixel size (script
     // x-heights are tiny, poster capitals want room), so a profile sets its scale.
@@ -150,6 +173,21 @@ Item {
 
     readonly property int activeIndex: LyricsService.activeIndex
     readonly property bool hasLyrics: LyricsService.status === "ok" && LyricsService.lyricsLines.length > 0
+    // A page is up without lyrics too: with the song's title while they are looked
+    // for, and with a show of its own if there are none.
+    readonly property bool pageUp: root.paged && (root.hasLyrics || (root.songTitle !== "" && LyricsService.status !== "no_info"))
+    readonly property bool wordless: root.pageUp && !root.hasLyrics
+        && (LyricsService.status === "not_found" || LyricsService.status === "error")
+    // It needs the time all the same.
+    readonly property bool _follows: root.visible && root.pageUp && !root.hasLyrics
+    property bool _following: false
+    function syncFollowing(on: bool): void {
+        if (on === root._following)
+            return;
+        root._following = on;
+        LyricsService.followers += on ? 1 : -1;
+    }
+    on_FollowsChanged: root.syncFollowing(root._follows)
     property bool _subscribed: false
 
     function syncSubscription(): void {
@@ -165,8 +203,12 @@ Item {
     }
 
     onVisibleChanged: root.syncSubscription()
-    Component.onCompleted: root.syncSubscription()
+    Component.onCompleted: {
+        root.syncSubscription();
+        root.syncFollowing(root._follows);
+    }
     Component.onDestruction: {
+        root.syncFollowing(false);
         if (root._subscribed) {
             root._subscribed = false;
             LyricsService.unsubscribe();
@@ -176,7 +218,7 @@ Item {
     Item {
         id: placeholder
         anchors.fill: parent
-        opacity: (root.hasLyrics || !root.showPlaceholder) ? 0 : 1
+        opacity: (root.hasLyrics || root.pageUp || !root.showPlaceholder) ? 0 : 1
         visible: opacity > 0
 
         Behavior on opacity {
@@ -279,23 +321,26 @@ Item {
     }
 
     Loader {
+        id: stageLoader
         anchors.fill: parent
-        active: root.kinetic && root.hasLyrics
+        active: root.kinetic && (root.hasLyrics || root.pageUp)
         visible: active
-        sourceComponent: KineticLyrics {
-            host: root
-        }
+        opacity: curtain.shown
+        scale: 0.96 + 0.04 * curtain.shown
+        sourceComponent: root.paged ? folioComponent : kineticComponent
     }
+    Component { id: kineticComponent; KineticLyrics { host: root } }
+    Component { id: folioComponent; FolioLyrics { host: root } }
 
     Item {
         id: viewport
         anchors.fill: parent
         clip: true
-        opacity: root.hasLyrics && !root.kinetic ? 1 : 0
+        opacity: root.hasLyrics && !root.kinetic ? curtain.shown : 0
         visible: opacity > 0
 
         Behavior on opacity {
-            enabled: Appearance.animationsEnabled
+            enabled: Appearance.animationsEnabled && !curtain.changing
             NumberAnimation {
                 duration: Appearance.animation.elementMoveFast.duration
                 easing.type: Appearance.animation.elementMoveFast.type
@@ -673,7 +718,10 @@ Item {
                                     ? Math.max(0.0, Math.min(1.0, (lyricLineItem.lineProgress - subStart) / Math.max(0.001, subEnd - subStart)))
                                     : (lyricLineItem.isPast ? 1.0 : 0.0)
 
-                                width: subLinesCol.width
+                                // Everything in here is centred on the text, so a
+                                // side alignment shrinks to it and moves over.
+                                width: root.textAlignment === Text.AlignHCenter ? subLinesCol.width : subLineMask.implicitWidth
+                                x: root.textAlignment === Text.AlignRight ? subLinesCol.width - width : 0
                                 height: Math.ceil(Math.max(subLineInactive.implicitHeight, subLineMask.implicitHeight) + 2)
 
                                 // Text mask for this specific subline (bounded to exact text width)

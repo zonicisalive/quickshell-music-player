@@ -1,8 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import "../common"
-import "../common"
-import "../common"
 
 /**
  * PlayerProgress - Reusable progress bar/slider
@@ -112,6 +110,19 @@ Item {
                 // While dragging, leave the value where the user put it.
                 restoreMode: Binding.RestoreNone
             }
+
+            // Positions arrive in discrete samples, so the handle stepped from
+            // one spot to the next. Glide between them instead. Linear, because
+            // playback is linear, and short enough that a track change or a seek
+            // still lands almost at once rather than crawling across the bar.
+            Behavior on value {
+                enabled: root.isPlaying && !sliderItem.pressed && !root._userSeeking
+                    && Appearance.animationsEnabled
+                NumberAnimation {
+                    duration: 320
+                    easing.type: Easing.Linear
+                }
+            }
         }
     }
     
@@ -125,6 +136,14 @@ Item {
             highlightColor: root.highlightColor
             trackColor: root.trackColor
             value: root.progressValue
+
+            Behavior on value {
+                enabled: root.isPlaying && Appearance.animationsEnabled
+                NumberAnimation {
+                    duration: 320
+                    easing.type: Easing.Linear
+                }
+            }
         }
     }
 }

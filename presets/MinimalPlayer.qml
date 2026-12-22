@@ -5,9 +5,6 @@ import Qt5Compat.GraphicalEffects as GE
 import Quickshell
 import Quickshell.Services.Mpris
 import "../common"
-import "../common"
-import "../common"
-import "../common"
 import "../services"
 import "../components"
 

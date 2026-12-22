@@ -1,11 +1,8 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Layouts
+import QtQuick.Effects
 import Qt5Compat.GraphicalEffects as GE
 import Quickshell.Services.Mpris
-import "../common"
-import "../common"
-import "../common"
 import "../common"
 import "../services"
 import "../components"
@@ -22,17 +19,15 @@ Item {
     readonly property bool isBrowserOrVideo: MprisController._isBrowserPlayer(root.player) || MprisController._isBrowserYoutubePlayer(root.player)
     readonly property bool canHaveLyrics: !root.isBrowserOrVideo
     readonly property bool lyricsExpanded: root.canHaveLyrics && Config.getNestedValue("background.widgets.mediaControls.lyricsExpanded", false)
-    readonly property real headerHeight: root.lyricsExpanded
-        ? 90
-        : card.height
-    readonly property real buttonSize: 32
-    readonly property real buttonIconSize: 18
+    // The player strip: the whole card without lyrics, a band above them with.
+    readonly property real stripHeight: root.lyricsExpanded ? 92 : card.height
 
     readonly property string vizType: Config.getNestedValue("background.widgets.mediaControls.visualizerType", "wave")
     readonly property string vizPosition: Config.getNestedValue("background.widgets.mediaControls.visualizerPosition", "bottom")
 
     PlayerBase {
         id: playerBase
+        positionUpdatesActive: root.visible
         player: root.player
     }
 
@@ -45,15 +40,52 @@ Item {
         : Appearance.inirEverywhere ? playerBase.inirLayer1
         : Appearance.auroraEverywhere ? "transparent"
         : (root.blendedColors?.colLayer0 ?? Appearance.colors.colLayer0)
-    readonly property color ink: Appearance.zzzEverywhere ? Appearance.zzz.ink
+    readonly property color themeInk: Appearance.zzzEverywhere ? Appearance.zzz.ink
         : Appearance.inirEverywhere ? playerBase.inirText
         : (root.blendedColors?.colOnLayer0 ?? Appearance.colors.colOnLayer0)
-    readonly property color accent: Appearance.zzzEverywhere ? Appearance.zzz.accent
+    readonly property color themeAccent: Appearance.zzzEverywhere ? Appearance.zzz.accent
         : Appearance.inirEverywhere ? playerBase.inirPrimary
         : (root.blendedColors?.colPrimary ?? Appearance.colors.colPrimary)
-    readonly property color onAccent: Appearance.zzzEverywhere ? Appearance.zzz.onSticker
-        : Appearance.inirEverywhere ? playerBase.inirOnPrimary
+    readonly property color themeAccentInk: Appearance.zzzEverywhere ? Appearance.zzz.onSticker
+        : Appearance.inirEverywhere ? Appearance.inir.colOnPrimary
         : (root.blendedColors?.colOnPrimary ?? Appearance.colors.colOnPrimary)
+
+    // What the text really sits on: the surface with the blurred cover over it.
+    readonly property color ground: !root.washed ? Appearance.colors.colLayer0
+        : ColorUtils.mix(root.surfaceColor.a > 0 ? root.surfaceColor : Appearance.colors.colLayer0,
+            playerBase.colorQuantizer?.colors[0] ?? root.surfaceColor, 1 - root.washStrength)
+    readonly property bool washed: playerBase.displayedArtFilePath !== "" && !Appearance.zzzEverywhere
+    readonly property real washStrength: 0.3
+    readonly property color clearInk: root.washed ? ColorUtils.ensureReadable(root.themeInk, root.ground, 9) : root.themeInk
+    readonly property color clearAccent: root.washed ? ColorUtils.ensureReadable(root.themeAccent, root.ground, 5.5) : root.themeAccent
+    readonly property color clearAccentInk: root.washed ? ColorUtils.ensureReadable(root.themeAccentInk, root.clearAccent, 6) : root.themeAccentInk
+
+    // On a Folio page the strip is cut from the same sheet: its paper, its ink,
+    // and no colour of its own.
+    readonly property bool paged: root.lyricsExpanded && lyricSheet.pageUp
+    property color ink: root.paged ? lyricSheet.pageInk : root.clearInk
+    property color paper: root.paged ? lyricSheet.pagePaper : root.surfaceColor
+    property color accent: root.paged ? lyricSheet.pageInk : root.clearAccent
+    property color accentInk: root.paged ? lyricSheet.pagePaper : root.clearAccentInk
+    Behavior on ink { enabled: Appearance.animationsEnabled; ColorAnimation { duration: 820; easing.type: Easing.InOutSine } }
+    Behavior on paper { enabled: Appearance.animationsEnabled; ColorAnimation { duration: 820; easing.type: Easing.InOutSine } }
+    Behavior on accent { enabled: Appearance.animationsEnabled; ColorAnimation { duration: 820; easing.type: Easing.InOutSine } }
+    Behavior on accentInk { enabled: Appearance.animationsEnabled; ColorAnimation { duration: 820; easing.type: Easing.InOutSine } }
+
+    component Resize: NumberAnimation {
+        duration: Appearance.animation.elementResize.duration
+        easing.type: Appearance.animation.elementResize.type
+        easing.bezierCurve: Appearance.animation.elementResize.bezierCurve
+    }
+
+    function toggleLyrics(): void {
+        Config.setNestedValue("background.widgets.mediaControls.lyricsExpanded", !root.lyricsExpanded);
+    }
+    function nextStyle(): void {
+        const order = LyricsProfiles.order;
+        const current = order.indexOf(Config.options?.media?.lyricsStyle ?? "default");
+        Config.setNestedValue("media.lyricsStyle", order[(current + 1) % order.length]);
+    }
 
     StyledRectangularShadow {
         target: card
@@ -67,22 +99,10 @@ Item {
         height: parent.height - Appearance.sizes.elevationMargin
         radius: Appearance.zzzEverywhere ? Appearance.zzz.panelRadius : Appearance.inirEverywhere ? Appearance.inir.roundingNormal : root.radius
         color: Appearance.zzzEverywhere ? Appearance.zzz.paper
-            : Appearance.inirEverywhere ? ColorUtils.transparentize(playerBase.inirLayer1, 0.4)
-            : ColorUtils.transparentize(root.surfaceColor, 0.42)
-        border.width: Appearance.zzzEverywhere ? Appearance.zzz.borderThick : 1
-        border.color: Appearance.zzzEverywhere ? Appearance.zzz.hairlineStrong
-            : Appearance.inirEverywhere ? Appearance.inir.colBorder
-            : Qt.rgba(root.ink.r, root.ink.g, root.ink.b, 0.14)
-        clip: true
-
-        Behavior on color {
-            enabled: Appearance.animationsEnabled
-            ColorAnimation {
-                duration: Appearance.animation.elementMoveFast.duration
-                easing.type: Appearance.animation.elementMoveFast.type
-                easing.bezierCurve: Appearance.animation.elementMoveFast.bezierCurve
-            }
-        }
+            : Appearance.inirEverywhere ? ColorUtils.transparentize(playerBase.inirLayer1, 0.2)
+            : Appearance.auroraEverywhere ? "transparent"
+            : ColorUtils.transparentize(root.surfaceColor, 0.08)
+        Behavior on color { enabled: Appearance.animationsEnabled; ColorAnimation { duration: 820; easing.type: Easing.InOutSine } }
 
         layer.enabled: true
         layer.effect: GE.OpacityMask {
@@ -93,70 +113,26 @@ Item {
             }
         }
 
-        // Background cover art wash
+        // The cover, blown up and out of focus, colours the card.
         Item {
             anchors.fill: parent
-            visible: playerBase.displayedArtFilePath !== ""
+            visible: root.washed && !root.paged
+            clip: true
 
-            StyledImage {
+            PlayerBackdrop {
+                id: wash
                 anchors.fill: parent
                 source: playerBase.displayedArtFilePath
-                fillMode: Image.PreserveAspectCrop
-                cache: false
-                antialiasing: true
-                smooth: true
-                sourceSize.width: 72
-                sourceSize.height: 72
-                opacity: 0.20
+                scale: 1.15
+                opacity: root.washStrength
+                // Mostly a still picture, so the blur is drawn once and kept.
+                layer.enabled: Appearance.effectsEnabled
+                layer.effect: MultiEffect {
+                    blurEnabled: true
+                    blurMax: 64
+                    blur: 1
+                }
             }
-
-            Rectangle {
-                anchors.fill: parent
-                color: card.color
-                opacity: 0.60
-            }
-        }
-
-        Rectangle {
-            anchors.fill: parent
-            visible: !Appearance.zzzEverywhere && !Appearance.inirEverywhere && !Appearance.auroraEverywhere
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
-                GradientStop { position: 0.0; color: ColorUtils.transparentize(root.surfaceColor, 0.65) }
-                GradientStop { position: 0.4; color: ColorUtils.transparentize(root.surfaceColor, 0.45) }
-                GradientStop { position: 1.0; color: ColorUtils.transparentize(root.surfaceColor, 0.25) }
-            }
-        }
-
-        // Visualizer overlay at the bottom of the card
-        WaveVisualizer {
-            visible: root.vizType === "wave" && root.vizPosition !== "none"
-            anchors { left: parent.left; right: parent.right }
-            y: parent.height - height
-            height: 14
-            live: playerBase.effectiveIsPlaying
-            points: root.visualizerPoints
-            maxVisualizerValue: 1000
-            smoothing: 3
-            opacity: 0.25
-            color: ColorUtils.transparentize(root.accent, 0.6)
-        }
-        CavaVisualizer {
-            visible: root.vizType === "bars" && root.vizPosition !== "none"
-            anchors { left: parent.left; right: parent.right }
-            y: parent.height - height
-            height: 38
-            live: playerBase.effectiveIsPlaying
-            points: root.visualizerPoints
-            maxVisualizerValue: 1000
-            smoothing: 2
-            barCount: 32
-            barSpacing: 2
-            barRadius: 2
-            barMinHeight: 1
-            colorLow: ColorUtils.transparentize(root.accent, 0.45)
-            colorMed: ColorUtils.transparentize(root.accent, 0.25)
-            colorHigh: root.accent
         }
 
         ZzzGraphicPlate {
@@ -164,395 +140,352 @@ Item {
             accentColor: root.accent
         }
 
-        Column {
-            anchors.fill: parent
-            spacing: 0
+        // ── Lyrics ───────────────────────────────────────────────────────
+        Item {
+            id: lyricStage
+            // A page runs up behind the strip, so the card is one sheet.
+            anchors {
+                left: parent.left; right: parent.right; bottom: parent.bottom; top: parent.top
+                topMargin: lyricSheet.paged ? 0 : strip.height
+            }
+            // The full view covers this card entirely; animating a lyric stage
+            // nobody can see costs a frame's work for nothing, and hiding it
+            // also drops this card's lyric subscription.
+            visible: root.lyricsExpanded && !GlobalStates.mediaFullViewOpen
+            clip: true
 
-            Item {
-                id: headerItem
-                width: parent.width
-                height: root.headerHeight
+            PlayerLyrics {
+                id: lyricSheet
+                anchors.fill: parent
+                // Lyrics that fill the area need no inset; the card's rounded
+                // mask clips them.
+                anchors.leftMargin: lyricSheet.kinetic ? 0 : 18
+                anchors.rightMargin: lyricSheet.kinetic ? 0 : 18
+                anchors.topMargin: lyricSheet.kinetic ? 0 : 10
+                anchors.bottomMargin: lyricSheet.kinetic ? 0 : 14
+                showPlaceholder: true
+                pageTopInset: strip.height
+                songTitle: StringUtils.cleanMusicTitle(playerBase.effectiveTitle)
+                songArtist: playerBase.effectiveArtist
+                songArt: playerBase.displayedArtFilePath
+                songWay: playerBase.slideDirection
+                textAlignment: Text.AlignHCenter
+                baseSize: Appearance.font.pixelSize.normal
+                activeScale: 1.18
+                lineSpacing: 10
+                activeColor: root.clearInk
+                textColor: ColorUtils.applyAlpha(root.clearInk, 0.6)
+                indicatorColor: root.clearAccent
+            }
 
-                Behavior on height {
+            HoverHandler { id: stageHover }
+
+            // Kept off the lyrics until the pointer comes by.
+            Rectangle {
+                id: stageTools
+                anchors { right: parent.right; bottom: parent.bottom; margins: 12 }
+                readonly property bool shown: stageHover.hovered
+                width: stageRow.implicitWidth + 8
+                height: 40
+                radius: height / 2
+                color: root.paged ? root.paper : ColorUtils.transparentize(root.surfaceColor, 0.1)
+                border.width: 1
+                border.color: ColorUtils.applyAlpha(root.ink, 0.18)
+                opacity: shown ? 1 : 0
+                visible: opacity > 0
+                transform: Translate { y: (1 - stageTools.opacity) * 10 }
+                Behavior on opacity {
                     enabled: Appearance.animationsEnabled
-                    NumberAnimation {
-                        duration: Appearance.animation.elementResize.duration
-                        easing.type: Appearance.animation.elementResize.type
-                        easing.bezierCurve: Appearance.animation.elementResize.bezierCurve
-                    }
+                    NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
                 }
 
-                Item {
-                    id: artRect
-                    anchors {
-                        left: parent.left
-                        top: parent.top
-                        bottom: parent.bottom
-                        leftMargin: root.lyricsExpanded ? 10 : 12
-                        topMargin: root.lyricsExpanded ? 10 : 12
-                        bottomMargin: root.lyricsExpanded ? 10 : 12
-                    }
-                    width: height
-
-                    Behavior on anchors.leftMargin {
-                        enabled: Appearance.animationsEnabled
-                        NumberAnimation {
-                            duration: Appearance.animation.elementResize.duration
-                            easing.type: Appearance.animation.elementResize.type
-                            easing.bezierCurve: Appearance.animation.elementResize.bezierCurve
-                        }
-                    }
-                    Behavior on anchors.topMargin {
-                        enabled: Appearance.animationsEnabled
-                        NumberAnimation {
-                            duration: Appearance.animation.elementResize.duration
-                            easing.type: Appearance.animation.elementResize.type
-                            easing.bezierCurve: Appearance.animation.elementResize.bezierCurve
-                        }
-                    }
-                    Behavior on anchors.bottomMargin {
-                        enabled: Appearance.animationsEnabled
-                        NumberAnimation {
-                            duration: Appearance.animation.elementResize.duration
-                            easing.type: Appearance.animation.elementResize.type
-                            easing.bezierCurve: Appearance.animation.elementResize.bezierCurve
-                        }
-                    }
-
-                    // Interactive micro-animations on hover, click, and view change
-                    scale: artMouseArea.pressed ? 0.94 : (artMouseArea.containsMouse ? 1.04 : 1.0)
-                    transformOrigin: Item.Center
-
-                    Behavior on scale {
-                        enabled: Appearance.animationsEnabled
-                        NumberAnimation {
-                            duration: 220
-                            easing.type: Easing.OutBack
-                            easing.overshoot: 1.2
-                        }
-                    }
-
-                    readonly property real currentRadius: root.lyricsExpanded
-                        ? Appearance.rounding.small
-                        : (Appearance.rounding.small + 2)
-
-                    Rectangle {
-                        anchors.fill: parent
-                        radius: artRect.currentRadius
-                        color: Appearance.zzzEverywhere ? Appearance.zzz.paperAlt : Appearance.inirEverywhere ? playerBase.inirLayer2 : (root.blendedColors?.colLayer1 ?? Appearance.colors.colLayer1)
-
-                        Behavior on radius {
-                            enabled: Appearance.animationsEnabled
-                            NumberAnimation { duration: 250; easing.type: Easing.OutCubic }
-                        }
-
-                        MaterialSymbol {
-                            anchors.centerIn: parent
-                            text: "music_note"
-                            fill: 1
-                            iconSize: Math.round(artRect.height / 3)
-                            color: ColorUtils.applyAlpha(root.ink, 0.6)
-                            visible: playerBase.displayedArtFilePath === ""
-                        }
-                    }
-
-                    Rectangle {
-                        id: artMask
-                        anchors.fill: parent
-                        radius: artRect.currentRadius
-                        visible: false
-                        Behavior on radius {
-                            enabled: Appearance.animationsEnabled
-                            NumberAnimation { duration: 250; easing.type: Easing.OutCubic }
-                        }
-                    }
-
-                    StyledImage {
-                        anchors.fill: parent
-                        source: playerBase.displayedArtFilePath
-                        fillMode: Image.PreserveAspectCrop
-                        cache: true
-                        antialiasing: true
-                        smooth: true
-                        mipmap: true
-                        sourceSize.width: 300
-                        sourceSize.height: 300
-                        visible: playerBase.displayedArtFilePath !== ""
-                        layer.enabled: true
-                        layer.effect: GE.OpacityMask {
-                            maskSource: artMask
-                        }
-                    }
-
-                    MouseArea {
-                        id: artMouseArea
-                        anchors.fill: parent
-                        hoverEnabled: root.canHaveLyrics
-                        enabled: root.canHaveLyrics
-                        cursorShape: root.canHaveLyrics ? Qt.PointingHandCursor : Qt.ArrowCursor
-                        onClicked: {
-                            if (root.canHaveLyrics) {
-                                Config.setNestedValue("background.widgets.mediaControls.lyricsExpanded", !root.lyricsExpanded);
-                            }
-                        }
-                    }
-                }
-
-                // Header content right of artRect
-                Item {
-                    anchors {
-                        left: artRect.right
-                        right: parent.right
-                        top: parent.top
-                        bottom: parent.bottom
-                        leftMargin: root.lyricsExpanded ? 10 : 14
-                        rightMargin: root.lyricsExpanded ? 10 : 14
-                        topMargin: root.lyricsExpanded ? 6 : 10
-                        bottomMargin: root.lyricsExpanded ? 6 : 10
-                    }
-
-                    ColumnLayout {
-                        anchors.fill: parent
-                        spacing: root.lyricsExpanded ? 3 : 6
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            spacing: 8
-
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                Layout.alignment: Qt.AlignVCenter
-                                spacing: 2
-
-                                StyledText {
-                                    Layout.fillWidth: true
-                                    text: StringUtils.cleanMusicTitle(playerBase.effectiveTitle) || Translation.tr("Something")
-                                    font.pixelSize: Appearance.font.pixelSize.normal
-                                    font.weight: Font.DemiBold
-                                    color: root.ink
-                                    elide: Text.ElideRight
-                                }
-
-                                StyledText {
-                                    Layout.fillWidth: true
-                                    text: playerBase.effectiveArtist || Translation.tr("Play")
-                                    font.pixelSize: Appearance.font.pixelSize.small
-                                    color: ColorUtils.applyAlpha(root.ink, 0.65)
-                                    elide: Text.ElideRight
-                                }
-                            }
-
-                            // Controls Pill (Aligned to top-right)
-                            Rectangle {
-                                id: controlsPill
-                                Layout.alignment: Qt.AlignVCenter | Qt.AlignRight
-                                implicitWidth: controlsRow.implicitWidth + 10
-                                implicitHeight: 40
-                                radius: Appearance.rounding.full
-                                color: ColorUtils.transparentize(root.surfaceColor, 0.4)
-                                border.width: 1
-                                border.color: ColorUtils.transparentize(root.ink, 0.85)
-
-                                RowLayout {
-                                    id: controlsRow
-                                    anchors.centerIn: parent
-                                    spacing: 4
-
-                                    RippleButton {
-                                        id: lyricsBtn
-                                        visible: root.canHaveLyrics
-                                        implicitWidth: 32
-                                        implicitHeight: 32
-                                        buttonRadius: Appearance.rounding.full
-                                        colBackground: root.lyricsExpanded ? root.accent : "transparent"
-                                        colBackgroundHover: ColorUtils.transparentize(root.ink, 0.85)
-                                        colRipple: ColorUtils.transparentize(root.accent, 0.5)
-                                        // One click opens or closes the lyrics; a quick second click
-                                        // instead moves to the next lyrics theme.
-                                        onClicked: {
-                                            if (doubleClickWindow.running) {
-                                                doubleClickWindow.stop();
-                                                const order = LyricsProfiles.order;
-                                                const current = order.indexOf(Config.options?.media?.lyricsStyle ?? "default");
-                                                Config.setNestedValue("media.lyricsStyle", order[(current + 1) % order.length]);
-                                            } else {
-                                                doubleClickWindow.start();
-                                            }
-                                        }
-                                        Timer {
-                                            id: doubleClickWindow
-                                            interval: 260
-                                            onTriggered: Config.setNestedValue("background.widgets.mediaControls.lyricsExpanded", !root.lyricsExpanded)
-                                        }
-
-                                        scale: lyricsBtn.pressed ? 0.88 : (lyricsBtn.hovered ? 1.08 : 1.0)
-                                        Behavior on scale {
-                                            enabled: Appearance.animationsEnabled
-                                            NumberAnimation { duration: 180; easing.type: Easing.OutBack; easing.overshoot: 1.2 }
-                                        }
-
-                                        contentItem: MaterialSymbol {
-                                            anchors.centerIn: parent
-                                            text: "lyrics"
-                                            iconSize: 18
-                                            fill: root.lyricsExpanded ? 1 : 0
-                                            color: root.lyricsExpanded ? root.onAccent : root.ink
-                                        }
-                                    }
-
-                                    RippleButton {
-                                        id: prevBtn
-                                        implicitWidth: 32
-                                        implicitHeight: 32
-                                        buttonRadius: Appearance.rounding.full
-                                        colBackground: "transparent"
-                                        colBackgroundHover: ColorUtils.transparentize(root.ink, 0.85)
-                                        colRipple: ColorUtils.transparentize(root.accent, 0.5)
-                                        onClicked: playerBase.previous()
-
-                                        scale: prevBtn.pressed ? 0.88 : (prevBtn.hovered ? 1.08 : 1.0)
-                                        Behavior on scale {
-                                            enabled: Appearance.animationsEnabled
-                                            NumberAnimation { duration: 180; easing.type: Easing.OutBack; easing.overshoot: 1.2 }
-                                        }
-
-                                        contentItem: MaterialSymbol {
-                                            anchors.centerIn: parent
-                                            text: "skip_previous"
-                                            iconSize: 19
-                                            fill: 1
-                                            color: root.ink
-                                        }
-                                    }
-
-                                    MaterialShapeWrappedMaterialSymbol {
-                                        id: playShape
-                                        shape: MaterialShape.Shape.Circle
-                                        color: root.accent
-                                        colSymbol: root.onAccent
-                                        text: playerBase.effectiveIsPlaying ? "pause" : "play_arrow"
-                                        iconSize: 19
-                                        fill: 1
-                                        padding: 8
-
-                                        scale: playArea.pressed ? 0.88 : (playArea.containsMouse ? 1.08 : 1.0)
-                                        Behavior on scale {
-                                            enabled: Appearance.animationsEnabled
-                                            NumberAnimation { duration: 200; easing.type: Easing.OutBack; easing.overshoot: 1.25 }
-                                        }
-
-                                        MouseArea {
-                                            id: playArea
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: playerBase.togglePlaying()
-                                        }
-                                    }
-
-                                    RippleButton {
-                                        id: nextBtn
-                                        implicitWidth: 32
-                                        implicitHeight: 32
-                                        buttonRadius: Appearance.rounding.full
-                                        colBackground: "transparent"
-                                        colBackgroundHover: ColorUtils.transparentize(root.ink, 0.85)
-                                        colRipple: ColorUtils.transparentize(root.accent, 0.5)
-                                        onClicked: playerBase.next()
-
-                                        scale: nextBtn.pressed ? 0.88 : (nextBtn.hovered ? 1.08 : 1.0)
-                                        Behavior on scale {
-                                            enabled: Appearance.animationsEnabled
-                                            NumberAnimation { duration: 180; easing.type: Easing.OutBack; easing.overshoot: 1.2 }
-                                        }
-
-                                        contentItem: MaterialSymbol {
-                                            anchors.centerIn: parent
-                                            text: "skip_next"
-                                            iconSize: 19
-                                            fill: 1
-                                            color: root.ink
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Progress bar row
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 6
-
-                            PlayerProgress {
-                                id: headerProgress
-                                Layout.fillWidth: true
-                                implicitHeight: 10
-                                position: playerBase.effectivePosition
-                                length: playerBase.effectiveLength
-                                canSeek: playerBase.effectiveCanSeek
-                                isPlaying: playerBase.effectiveIsPlaying
-                                highlightColor: root.accent
-                                trackColor: ColorUtils.transparentize(root.ink, 0.8)
-                                onSeekRequested: seconds => playerBase.seek(seconds)
-                            }
-
-                            StyledText {
-                                text: StringUtils.friendlyTimeForSeconds(headerProgress.previewPosition)
-                                font.pixelSize: Appearance.font.pixelSize.smallest
-                                font.family: Appearance.font.family.numbers
-                                color: ColorUtils.applyAlpha(root.ink, 0.7)
-                                visible: playerBase.effectiveLength > 0
-                            }
-                        }
-                    }
-                }
-            }
-
-            Item {
-                width: parent.width
-                height: root.lyricsExpanded ? 2 : 0
-                visible: root.lyricsExpanded
-
-                Rectangle {
+                Row {
+                    id: stageRow
                     anchors.centerIn: parent
-                    width: parent.width - 48
-                    height: 1
-                    opacity: 0.15
-                    gradient: Gradient {
-                        orientation: Gradient.Horizontal
-                        GradientStop { position: 0.0; color: "transparent" }
-                        GradientStop { position: 0.2; color: root.ink }
-                        GradientStop { position: 0.8; color: root.ink }
-                        GradientStop { position: 1.0; color: "transparent" }
+                    spacing: 2
+
+                    PlayerIconButton {
+                        size: 32
+                        glyph: lyricSheet.style?.icon ?? "palette"
+                        tip: Translation.tr("Lyric style: %1").arg(Translation.tr(lyricSheet.style?.label ?? ""))
+                        ink: root.ink
+                        paper: root.paper
+                        onClicked: root.nextStyle()
                     }
-                }
-            }
-
-            Item {
-                width: parent.width
-                height: root.lyricsExpanded ? Math.max(0, card.height - root.headerHeight - 2) : 0
-                visible: root.lyricsExpanded
-
-                PlayerLyrics {
-                    id: lyricSheet
-                    anchors.fill: parent
-                    // The lyric-edit view uses the whole lower card; the card's
-                    // rounded mask clips it, so it needs no inset of its own.
-                    anchors.leftMargin: lyricSheet.kinetic ? 0 : 18
-                    anchors.rightMargin: lyricSheet.kinetic ? 0 : 18
-                    anchors.topMargin: lyricSheet.kinetic ? 0 : 10
-                    anchors.bottomMargin: lyricSheet.kinetic ? 0 : 14
-                    showPlaceholder: true
-                    textAlignment: Text.AlignHCenter
-                    baseSize: Appearance.font.pixelSize.normal
-                    activeScale: 1.18
-                    lineSpacing: 10
-                    activeColor: root.ink
-                    textColor: ColorUtils.applyAlpha(root.ink, 0.6)
-                    indicatorColor: root.accent
+                    PlayerIconButton {
+                        size: 32
+                        glyph: "keyboard_arrow_up"
+                        iconSize: 20
+                        tip: Translation.tr("Hide lyrics")
+                        ink: root.ink
+                        paper: root.paper
+                        onClicked: root.toggleLyrics()
+                    }
+                    PlayerIconButton {
+                        size: 32
+                        glyph: "open_in_full"
+                        iconSize: 15
+                        tip: Translation.tr("Full view")
+                        ink: root.ink
+                        paper: root.paper
+                        onClicked: GlobalStates.mediaFullViewOpen = true
+                    }
                 }
             }
         }
+
+        // ── Player ───────────────────────────────────────────────────────
+        Item {
+            id: strip
+            width: parent.width
+            height: root.stripHeight
+            Behavior on height { enabled: Appearance.animationsEnabled; Resize {} }
+
+            // Keeps moving type off the strip, and fades out below it.
+            Rectangle {
+                width: parent.width
+                height: parent.height + 16
+                visible: root.paged
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: ColorUtils.applyAlpha(root.paper, 0.96) }
+                    GradientStop { position: 0.8; color: ColorUtils.applyAlpha(root.paper, 0.96) }
+                    GradientStop { position: 1.0; color: ColorUtils.applyAlpha(root.paper, 0) }
+                }
+            }
+
+            // Visualizer, rising off the timeline behind the words.
+            WaveVisualizer {
+                visible: root.vizType === "wave" && root.vizPosition !== "none"
+                anchors { left: cover.right; right: parent.right; bottom: parent.bottom }
+                height: 18
+                live: playerBase.effectiveIsPlaying
+                points: root.visualizerPoints
+                maxVisualizerValue: 1000
+                smoothing: 3
+                opacity: 0.3
+                color: ColorUtils.transparentize(root.accent, 0.6)
+            }
+            CavaVisualizer {
+                visible: root.vizType === "bars" && root.vizPosition !== "none"
+                anchors { left: cover.right; right: parent.right; bottom: parent.bottom }
+                height: 34
+                opacity: 0.5
+                live: playerBase.effectiveIsPlaying
+                points: root.visualizerPoints
+                maxVisualizerValue: 1000
+                smoothing: 2
+                barCount: 32
+                barSpacing: 2
+                barRadius: 2
+                barMinHeight: 1
+                colorLow: ColorUtils.transparentize(root.accent, 0.75)
+                colorMed: ColorUtils.transparentize(root.accent, 0.65)
+                colorHigh: ColorUtils.transparentize(root.accent, 0.5)
+            }
+
+            // Cover, set in from the card's edge, its corners following the card's.
+            Item {
+                id: cover
+                readonly property real inset: 12
+                readonly property real corner: Math.max(4, card.radius - inset)
+                x: inset
+                y: inset
+                width: height
+                height: root.lyricsExpanded ? strip.height - inset - 18 : strip.height - 2 * inset
+                scale: coverArea.pressed ? 0.96 : coverArea.containsMouse ? 1.03 : 1
+                Behavior on scale {
+                    enabled: Appearance.animationsEnabled
+                    NumberAnimation { duration: 260; easing.type: Easing.OutCubic }
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: cover.corner
+                    color: ColorUtils.applyAlpha(root.ink, 0.1)
+
+                    MaterialSymbol {
+                        anchors.centerIn: parent
+                        text: "music_note"
+                        fill: 1
+                        iconSize: Math.round(cover.height / 3)
+                        color: ColorUtils.applyAlpha(root.ink, 0.6)
+                        visible: playerBase.displayedArtFilePath === ""
+                    }
+                }
+
+                PlayerArtwork {
+                    anchors.fill: parent
+                    visible: playerBase.displayedArtFilePath !== ""
+                    artSource: playerBase.displayedArtFilePath
+                    transitionKey: playerBase.mediaTransitionKey
+                    downloaded: playerBase.downloaded
+                    slideDirection: playerBase.slideDirection
+                    artRadius: cover.corner
+                    placeholderColor: "transparent"
+                    iconColor: root.ink
+                }
+
+                MouseArea {
+                    id: coverArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.canHaveLyrics ? root.toggleLyrics() : GlobalStates.mediaFullViewOpen = true
+                }
+            }
+
+            // Name of the song. Collapsed, it has the top of the card to itself.
+            Column {
+                id: names
+                anchors {
+                    left: cover.right
+                    right: root.lyricsExpanded ? transport.left : parent.right
+                    leftMargin: 14
+                    rightMargin: root.lyricsExpanded ? 10 : 16
+                }
+                y: root.lyricsExpanded ? Math.round(cover.y + (cover.height - height) / 2) : 14
+                spacing: 1
+
+                PlayerSongText {
+                    width: parent.width
+                    text: StringUtils.cleanMusicTitle(playerBase.effectiveTitle) || Translation.tr("Nothing playing")
+                    song: playerBase.songKey
+                    way: playerBase.slideDirection
+                    pixelSize: root.lyricsExpanded ? Appearance.font.pixelSize.normal : Appearance.font.pixelSize.larger
+                    weight: Font.DemiBold
+                    color: root.ink
+                }
+                PlayerSongText {
+                    width: parent.width
+                    // Gives way to the time while the timeline is in hand.
+                    text: root.lyricsExpanded && timeline.engaged ? root.timeText : playerBase.effectiveArtist
+                    visible: text !== ""
+                    song: playerBase.songKey
+                    way: playerBase.slideDirection
+                    pixelSize: Appearance.font.pixelSize.small
+                    features: ({ "tnum": 1 })
+                    color: ColorUtils.applyAlpha(root.ink, 0.72)
+                }
+            }
+
+            Row {
+                id: transport
+                spacing: root.lyricsExpanded ? 2 : 6
+                x: root.lyricsExpanded ? strip.width - width - 12 : cover.x + cover.width + 8
+                y: root.lyricsExpanded ? Math.round(cover.y + (cover.height - height) / 2) : strip.height - height - 32
+
+                PlayerIconButton {
+                    anchors.verticalCenter: parent.verticalCenter
+                    size: 34
+                    iconSize: 21
+                    glyph: "skip_previous"
+                    ink: root.ink
+                    paper: root.paper
+                    enabled: playerBase.effectiveCanGoPrevious
+                    onClicked: playerBase.previous()
+                }
+                PlayerIconButton {
+                    size: 42
+                    iconSize: 23
+                    solid: true
+                    glyph: playerBase.effectiveIsPlaying ? "pause" : "play_arrow"
+                    ink: root.accent
+                    paper: root.accentInk
+                    onClicked: playerBase.togglePlaying()
+                }
+                PlayerIconButton {
+                    anchors.verticalCenter: parent.verticalCenter
+                    size: 34
+                    iconSize: 21
+                    glyph: "skip_next"
+                    ink: root.ink
+                    paper: root.paper
+                    enabled: playerBase.effectiveCanGoNext
+                    onClicked: playerBase.next()
+                }
+            }
+
+            Row {
+                visible: !root.lyricsExpanded
+                spacing: 2
+                anchors { right: parent.right; rightMargin: 12; verticalCenter: transport.verticalCenter }
+
+                PlayerIconButton {
+                    size: 34
+                    visible: root.canHaveLyrics
+                    glyph: "lyrics"
+                    tip: Translation.tr("Show lyrics")
+                    ink: root.ink
+                    paper: root.paper
+                    onClicked: root.toggleLyrics()
+                }
+                PlayerIconButton {
+                    size: 34
+                    glyph: "open_in_full"
+                    iconSize: 16
+                    tip: Translation.tr("Full view")
+                    ink: root.ink
+                    paper: root.paper
+                    onClicked: GlobalStates.mediaFullViewOpen = true
+                }
+            }
+
+            // Collapsed, the timeline runs under the buttons with its times; with
+            // lyrics open it closes off the strip.
+            PlayerTimeline {
+                id: timeline
+                anchors {
+                    left: root.lyricsExpanded ? parent.left : cover.right
+                    right: parent.right
+                    bottom: parent.bottom
+                    leftMargin: root.lyricsExpanded ? cover.inset : 14 + elapsed.width + 8
+                    rightMargin: root.lyricsExpanded ? cover.inset : 16 + total.width + 8
+                    bottomMargin: root.lyricsExpanded ? 1 : 9
+                }
+                height: 14
+                thickness: 3
+                activeThickness: 5
+                position: playerBase.effectivePosition
+                length: playerBase.effectiveLength
+                canSeek: playerBase.effectiveCanSeek
+                isPlaying: playerBase.effectiveIsPlaying
+                ink: root.ink
+                fill: root.accent
+                onSeekRequested: seconds => playerBase.seek(seconds)
+            }
+            StyledText {
+                id: elapsed
+                visible: !root.lyricsExpanded
+                anchors { left: cover.right; leftMargin: 14; verticalCenter: timeline.verticalCenter }
+                text: StringUtils.friendlyTimeForSeconds(timeline.previewPosition)
+                font.pixelSize: Appearance.font.pixelSize.smallest
+                font.family: Appearance.font.family.numbers
+                color: ColorUtils.applyAlpha(root.ink, 0.72)
+            }
+            StyledText {
+                id: total
+                visible: !root.lyricsExpanded
+                anchors { right: parent.right; rightMargin: 16; verticalCenter: timeline.verticalCenter }
+                text: StringUtils.friendlyTimeForSeconds(playerBase.effectiveLength)
+                font.pixelSize: Appearance.font.pixelSize.smallest
+                font.family: Appearance.font.family.numbers
+                color: ColorUtils.applyAlpha(root.ink, 0.72)
+            }
+        }
+
+        // Edge, over everything the card holds.
+        Rectangle {
+            anchors.fill: parent
+            radius: card.radius
+            color: "transparent"
+            border.width: Appearance.zzzEverywhere ? Appearance.zzz.borderThick : 1
+            border.color: Appearance.zzzEverywhere ? Appearance.zzz.hairlineStrong
+                : Appearance.inirEverywhere ? Appearance.inir.colBorder
+                : ColorUtils.applyAlpha(root.ink, 0.14)
+        }
     }
+
+    readonly property string timeText: StringUtils.friendlyTimeForSeconds(timeline.engaged && !timeline.dragging
+            ? timeline.pointed : timeline.previewPosition)
+        + " / " + StringUtils.friendlyTimeForSeconds(playerBase.effectiveLength)
 }

@@ -1,8 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import "../common"
-import "../common"
-import "../common"
 
 /**
  * PlayerArtwork - Reusable cover art component with blur transitions
@@ -37,6 +35,7 @@ Rectangle {
         transitionKey: root.transitionKey
         downloaded: root.downloaded
         slideDirection: root.slideDirection
+        slideDuration: 520
         placeholderColor: root.placeholderColor
         iconColor: root.iconColor
         iconSize: root.iconSize

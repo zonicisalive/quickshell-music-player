@@ -15,6 +15,12 @@ Singleton {
 
     property int subscribers: 0
     readonly property bool active: root.subscribers > 0
+    // For what will show lyrics again when it is back in sight: they are kept
+    // found and their timing heard, but nothing follows them meanwhile.
+    property int waiting: 0
+    readonly property bool wanted: root.active || root.waiting > 0
+    // Views that go by the position even when there are no lyrics.
+    property int followers: 0
 
     property var lyricsLines: []
     property int activeIndex: -1
@@ -42,13 +48,77 @@ Singleton {
         root.subscribers = Math.max(0, root.subscribers - 1);
     }
 
+    // ── Timing ───────────────────────────────────────────────────────────
+    // How much later than written the lyrics are sung, as far as can be heard;
+    // see scripts/lyrics/sync.py. `currentPosition` is the place in the lyrics,
+    // the player's own position less this.
+    readonly property bool autoSync: Config.options?.media?.lyricsAutoSync ?? true
+    property real heardShift: 0
+    property real shift: root.autoSync ? root.heardShift : 0
+    Behavior on shift {
+        enabled: root._shiftSong === root._publishedTrackKey
+        NumberAnimation { duration: 700; easing.type: Easing.InOutSine }
+    }
+    // The song it was heard for.
+    property string _shiftSong: ""
+    // It takes a minute or so of singing to tell, so a song that was begun is
+    // heard on with while nothing shows its lyrics, a window being in front.
+    readonly property bool _sameSong: root._publishedTrackKey !== "" && root._publishedTrackKey === root._snapshot().key
+    readonly property bool _listening: root.autoSync && (root.wanted || root._sameSong) && root.status === "ok" && root.lyricsLines.length > 6
+
+    Process {
+        id: syncProc
+        // Kept through a pause; it doesn't listen then.
+        running: root._listening
+        command: ["python3", Qt.resolvedUrl("../scripts/lyrics/sync.py").toString().replace("file://", "")]
+        stdinEnabled: true
+        onRunningChanged: if (syncProc.running) root._tellSong()
+        stdout: SplitParser {
+            onRead: line => {
+                try {
+                    const heard = JSON.parse(line);
+                    if (heard.song !== root._publishedTrackKey)
+                        return;
+                    root._shiftSong = heard.song;
+                    root.heardShift = heard.shift;
+                } catch (e) {}
+            }
+        }
+    }
+    function _tellSong(): void {
+        const player = root.activePlayer;
+        const app = MprisController.isYtMusicActive ? "mpv" : (player?.desktopEntry || player?.identity || "");
+        syncProc.write(JSON.stringify({
+            song: root._publishedTrackKey, app: app,
+            lines: root.lyricsLines.map(line => ({ t: line.time, text: line.text, words: line.words ?? undefined }))
+        }) + "\n");
+        root._tellPosition();
+    }
+    function _tellPosition(): void {
+        if (syncProc.running)
+            syncProc.write(JSON.stringify({ now: Date.now() / 1000, pos: root._estimatedPosition(), playing: root._playing }) + "\n");
+    }
+    Timer {
+        interval: 1000
+        repeat: true
+        running: syncProc.running && root._playing
+        onTriggered: {
+            // Nothing else follows the player then. Only here: right when it
+            // stops or starts, what it reports is out of date.
+            if (!root.active)
+                root._readPosition();
+            root._tellPosition();
+        }
+    }
+
     property real _ignoreReportedUntil: 0
 
     function seekToTime(seconds: real): void {
         if (typeof seconds !== "number" || isNaN(seconds))
             return;
-        const target = Math.max(0, seconds);
-        root.currentPosition = target;
+        // Asked for by its place in the lyrics.
+        const target = Math.max(0, seconds + root.shift);
+        root.currentPosition = target - root.shift;
         root._reanchor(target);
         root._lastReported = target;
         // Ignore stale D-Bus reports for 800ms after seeking so player doesn't bounce back
@@ -56,7 +126,7 @@ Singleton {
 
         let idx = -1;
         for (let i = 0; i < root.lyricsLines.length; i++) {
-            if (root.lyricsLines[i].time <= target)
+            if (root.lyricsLines[i].time <= root.currentPosition)
                 idx = i;
             else
                 break;
@@ -95,6 +165,8 @@ Singleton {
         root.activeIndex = -1;
         root.slots = ["", "", "", "", "", "", ""];
         root._publishedTrackKey = "";
+        root._shiftSong = "";
+        root.heardShift = 0;
         root._lastReported = -1;
         root._reanchor(0);
     }
@@ -136,7 +208,7 @@ Singleton {
     }
 
     function scheduleRefresh(): void {
-        if (!root.active) {
+        if (!root.wanted) {
             refreshTimer.stop();
             root._invalidateRequests();
             return;
@@ -145,7 +217,7 @@ Singleton {
     }
 
     function _queueCurrentTrack(): void {
-        if (!root.active)
+        if (!root.wanted)
             return;
 
         const snapshot = root._snapshot();
@@ -190,7 +262,7 @@ Singleton {
     }
 
     function _startPendingRequest(): void {
-        if (!root.active || root._pendingRequest === null || lyricsProc.running)
+        if (!root.wanted || root._pendingRequest === null || lyricsProc.running)
             return;
 
         const request = root._pendingRequest;
@@ -217,7 +289,7 @@ Singleton {
 
     function _publishFailure(requestId: string, nextStatus: string): void {
         Qt.callLater(() => {
-            if (!root.active || requestId !== root._latestRequestId)
+            if (!root.wanted || requestId !== root._latestRequestId)
                 return;
             root.status = nextStatus;
             root._clearPublished();
@@ -256,7 +328,7 @@ Singleton {
         repeat: false
         onTriggered: {
             // Only retry the track that failed; a new track brings its own fetch.
-            if (!root.active || root.status !== "error"
+            if (!root.wanted || root.status !== "error"
                     || root._snapshot().key !== root._retryTrackKey)
                 return;
             root._latestTrackKey = "";
@@ -266,7 +338,7 @@ Singleton {
 
     function _publishSuccess(requestId: string, lines: var): void {
         Qt.callLater(() => {
-            if (!root.active || requestId !== root._latestRequestId)
+            if (!root.wanted || requestId !== root._latestRequestId)
                 return;
 
             root._retryCount = 0;
@@ -278,10 +350,12 @@ Singleton {
             root._reanchor(reported);
             root._publishedTrackKey = root._latestTrackKey;
             root.status = "ok";
+            if (syncProc.running)
+                root._tellSong();
         });
     }
 
-    onActiveChanged: root.scheduleRefresh()
+    onWantedChanged: root.scheduleRefresh()
     onActivePlayerChanged: root.scheduleRefresh()
 
     Timer {
@@ -302,22 +376,35 @@ Singleton {
         root._anchorMs = Date.now();
     }
 
+    function _readPosition(): void {
+        const reported = root.activePlayer?.position ?? 0;
+        if (reported === root._lastReported)
+            return;
+        root._lastReported = reported;
+        if (reported > 0 || root._anchorPos === 0)
+            root._reanchor(reported);
+    }
+
     function _estimatedPosition(): real {
         if (!root._playing)
             return root._anchorPos;
         return root._anchorPos + (Date.now() - root._anchorMs) / 1000;
     }
 
-    on_PlayingChanged: root._reanchor(root._estimatedPosition())
+    on_PlayingChanged: {
+        // `_playing` is the new state: up to a pause the time ran, during it not.
+        root._reanchor(root._anchorPos + (root._playing ? 0 : (Date.now() - root._anchorMs) / 1000));
+        root._tellPosition();
+    }
 
     Timer {
         id: syncTimer
         interval: 50
         repeat: true
-        running: root.active && root.status === "ok" && root.lyricsLines.length > 0
+        running: root.active && (root.followers > 0 || (root.status === "ok" && root.lyricsLines.length > 0))
         onTriggered: {
             if (Date.now() < root._ignoreReportedUntil) {
-                const pos = root._estimatedPosition();
+                const pos = root._estimatedPosition() - root.shift;
                 root.currentPosition = pos;
                 let idx = -1;
                 for (let i = 0; i < root.lyricsLines.length; i++) {
@@ -333,14 +420,8 @@ Singleton {
                 return;
             }
 
-            const reported = root.activePlayer?.position ?? 0;
-            if (reported !== root._lastReported) {
-                root._lastReported = reported;
-                if (reported > 0 || root._anchorPos === 0)
-                    root._reanchor(reported);
-            }
-
-            const pos = root._estimatedPosition();
+            root._readPosition();
+            const pos = root._estimatedPosition() - root.shift;
             root.currentPosition = pos;
             let idx = -1;
             for (let i = 0; i < root.lyricsLines.length; i++) {

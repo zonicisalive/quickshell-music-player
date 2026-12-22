@@ -7,3 +7,10 @@ PlayerInfo 1.0 PlayerInfo.qml
 PlayerControls 1.0 PlayerControls.qml
 PlayerLyrics 1.0 PlayerLyrics.qml
 KineticLyrics 1.0 KineticLyrics.qml
+FolioLyrics 1.0 FolioLyrics.qml
+LyricBeats 1.0 LyricBeats.qml
+PlayerTimeline 1.0 PlayerTimeline.qml
+PlayerIconButton 1.0 PlayerIconButton.qml
+PlayerSongText 1.0 PlayerSongText.qml
+PlayerBackdrop 1.0 PlayerBackdrop.qml
+StyleCurtain 1.0 StyleCurtain.qml

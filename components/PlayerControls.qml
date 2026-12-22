@@ -2,8 +2,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import "../common"
-import "../common"
-import "../common"
 import "../services"
 
 /**
@@ -27,6 +25,7 @@ RowLayout {
     property real playButtonRadius: buttonRadius
     property color buttonColor: "transparent"
     property color playButtonColor: root.buttonColor
+    property color playButtonHoverColor: root.buttonHoverColor
     property color buttonHoverColor: Appearance.zzzEverywhere ? Appearance.zzz.paperAlt
         : Appearance.angelEverywhere ? Appearance.angel.colGlassCardHover
         : Appearance.inirEverywhere ? Appearance.inir.colLayer2Hover 
@@ -89,7 +88,7 @@ RowLayout {
         implicitHeight: root.playButtonSize
         buttonRadius: root.playButtonRadius
         colBackground: root.playButtonColor
-        colBackgroundHover: root.buttonHoverColor
+        colBackgroundHover: root.playButtonHoverColor
         colRipple: root.buttonRippleColor
         onClicked: root.playPauseClicked()
         

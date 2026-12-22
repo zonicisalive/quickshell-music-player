@@ -2,8 +2,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import "../common"
-import "../common"
-import "../common"
 
 /**
  * PlayerInfo - Reusable title/artist display

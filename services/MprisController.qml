@@ -651,76 +651,16 @@ Singleton {
 			&& (url.includes("youtube.com") || url.includes("youtu.be") || title.includes("youtube"));
 	}
 
-	function _matchingBrowserWindow(player) {
-		if (!CompositorService.isNiri || !player)
-			return null;
-
-		const playerTitle = root._normTitle(player.trackTitle).replace(/\s+-\s+youtube$/, "");
-		const wins = NiriService.windows ?? [];
-		let bestWindow = null;
-		let bestScore = 0;
-		for (let i = 0; i < wins.length; i++) {
-			const win = wins[i];
-			const appId = (win.app_id ?? "").toLowerCase();
-			const winTitle = root._normTitle(win.title);
-			let score = 0;
-			if (appId.includes("zen") || appId.includes("firefox") || appId.includes("brave") ||
-				appId.includes("chrome") || appId.includes("chromium") || appId.includes("vivaldi") ||
-				appId.includes("opera") || appId.includes("librewolf") || appId.includes("floorp") ||
-				appId.includes("waterfox"))
-				score += 2;
-			if (playerTitle.length > 0 && winTitle.length > 0 && (winTitle.includes(playerTitle) || playerTitle.includes(winTitle)))
-				score += 5;
-			if (winTitle.includes("youtube"))
-				score += 2;
-			if (win.is_focused)
-				score += 1;
-			if (score > bestScore) {
-				bestScore = score;
-				bestWindow = win;
-			}
-		}
-		return bestScore >= 5 ? bestWindow : null;
-	}
-
-	function _canUseBrowserNavigationFallback(player): bool {
-		return root.hasWtype && !GlobalStates.screenLocked && CompositorService.isNiri && root._isBrowserYoutubePlayer(player) && root._matchingBrowserWindow(player) !== null;
-	}
-
-	function _navigateBrowserYoutube(player, direction: string): void {
-		const win = root._matchingBrowserWindow(player);
-		if (!win)
-			return;
-
-		const restoreWindow = NiriService.activeWindow;
-		const restoreId = restoreWindow && restoreWindow.id !== win.id ? String(restoreWindow.id) : "";
-		const key = direction === "previous" ? "p" : "n";
-		Quickshell.execDetached(["/usr/bin/bash", "-c", `
-			target="$1"
-			restore="$2"
-			key="$3"
-			command -v niri >/dev/null 2>&1 || exit 0
-			command -v wtype >/dev/null 2>&1 || exit 0
-			niri msg action focus-window --id "$target" >/dev/null 2>&1 || exit 0
-			sleep 0.08
-			wtype -M shift -k "$key" >/dev/null 2>&1 || true
-			sleep 0.05
-			if [ -n "$restore" ] && [ "$restore" != "$target" ]; then
-				niri msg action focus-window --id "$restore" >/dev/null 2>&1 || true
-			fi
-		`, "_", String(win.id), restoreId, key]);
-	}
-
 	function canGoPreviousForPlayer(player): bool {
 		if (_isYtMusicMpv(player) && YtMusic.currentVideoId)
 			return YtMusic.canGoPrevious;
-		return (player?.canGoPrevious ?? false) || root._canUseBrowserNavigationFallback(player);
+		return (player?.canGoPrevious ?? false);
 	}
 
 	function canGoNextForPlayer(player): bool {
 		if (_isYtMusicMpv(player) && YtMusic.currentVideoId)
 			return YtMusic.canGoNext;
-		return (player?.canGoNext ?? false) || root._canUseBrowserNavigationFallback(player);
+		return (player?.canGoNext ?? false);
 	}
 
 	function previousForPlayer(player): void {
@@ -728,8 +668,6 @@ Singleton {
 			YtMusic.playPrevious();
 		} else if (player?.canGoPrevious ?? false) {
 			player.previous();
-		} else if (root._canUseBrowserNavigationFallback(player)) {
-			root._navigateBrowserYoutube(player, "previous");
 		}
 	}
 
@@ -738,8 +676,6 @@ Singleton {
 			YtMusic.playNext();
 		} else if (player?.canGoNext ?? false) {
 			player.next();
-		} else if (root._canUseBrowserNavigationFallback(player)) {
-			root._navigateBrowserYoutube(player, "next");
 		}
 	}
 	
@@ -1170,24 +1106,12 @@ Singleton {
 			} else {
 				root.togglePlaying();
 			}
-			if (Config.options?.osd?.mediaEnabled ?? true) {
-				GlobalStates.osdMediaAction = root.isPlaying ? "pause" : "play";
-				GlobalStates.osdMediaOpen = true;
-			}
 		}
 		function previous(): void {
 			root.previous();
-			if (Config.options?.osd?.mediaEnabled ?? true) {
-				GlobalStates.osdMediaAction = "previous";
-				GlobalStates.osdMediaOpen = true;
-			}
 		}
 		function next(): void {
 			root.next();
-			if (Config.options?.osd?.mediaEnabled ?? true) {
-				GlobalStates.osdMediaAction = "next";
-				GlobalStates.osdMediaOpen = true;
-			}
 		}
 	}
 }

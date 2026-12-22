@@ -56,66 +56,6 @@ var profiles = {
             giant: { font: "serif", weight: 900, uppercase: true, color: "#c0141f", opacity: 0.42 },
             accent: null
         }
-    },
-
-    // Stacked red capitals burning on black.
-    "neon": {
-        label: "Neon", icon: "local_fire_department",
-        size: 1.55,
-        line: { font: "heavy", weight: 400, uppercase: true, spacing: 1 },
-        fill: "#ff6b7d", rest: "#ff6b7d", restAlpha: 0.22, activeRestAlpha: 0.55,
-        singing: { color: "#ffd6db" },
-        glow: { color: "#ff1f3d", radius: 18, strength: 0.9 },
-        lineGlow: { color: "#ff1f3d", radius: 16, strength: 0.75 },
-        echo: "none",
-        stage: null
-    },
-
-    // Quiet display serif, a giant ghost word and a script flourish.
-    "editorial": {
-        label: "Editorial", icon: "auto_stories",
-        size: 1.12,
-        line: { font: "serif", weight: 500, uppercase: false, spacing: 0 },
-        fill: "#f3e3cc", rest: "#f3e3cc", restAlpha: 0.30,
-        singing: { color: "#ffffff" },
-        glow: null,
-        echo: "none",
-        stage: {
-            giant: { font: "serif", weight: 700, uppercase: true, color: "#f3e3cc", opacity: 0.09 },
-            accent: { font: "script", color: "#e7a0a0", opacity: 0.55, offset: 0.14, size: 0.24, glow: null }
-        }
-    },
-
-    // White serif with a violet brush-script echo of the sung word.
-    "nocturne": {
-        label: "Nocturne", icon: "dark_mode",
-        size: 1.12,
-        line: { font: "serif", weight: 600, uppercase: false, spacing: 0 },
-        fill: "#ffffff", rest: "#ffffff", restAlpha: 0.28,
-        singing: { color: "#ffffff" },
-        glow: { color: "#ffffff", radius: 10, strength: 0.6 },
-        lineGlow: { color: "#ffffff", radius: 10, strength: 0.4 },
-        echo: "none",
-        stage: {
-            giant: null,
-            // Below the sung line, like "Forget" under "Make you" — on it, it covers words.
-            accent: { font: "brush", color: "#c77dff", opacity: 0.9, offset: 0.26, size: 0.2,
-                      glow: { color: "#a855f7", radius: 16, strength: 0.85 } }
-        }
-    },
-
-    // Connected script in white with a cyan neon tube behind it.
-    "neonScript": {
-        label: "Neon script", icon: "flare",
-        size: 1.4,
-        line: { font: "signature", weight: 400, uppercase: false, spacing: 0 },
-        fill: "#ffffff", rest: "#ffffff", restAlpha: 0.30, activeRestAlpha: 0.55,
-        singing: { color: "#ffffff" },
-        glow: { color: "#29b6ff", radius: 16, strength: 0.85 },
-        lineGlow: { color: "#29b6ff", radius: 12, strength: 0.5 },
-        echo: "outline",
-        outline: { color: "#29b6ff", opacity: 0.5, dx: 5, dy: 4 },
-        stage: null
     }
 };
 
@@ -128,72 +68,6 @@ var profiles = {
 //          color, size (relative to the line), tilt (degrees), glow, enter
 // sectionGap   seconds between lines that start a new section (and look)
 // linesPerLook in a long section, move on after this many lines
-profiles["kinetic"] = {
-    label: "Edit", icon: "motion_photos_on",
-    mode: "kinetic",
-    sectionGap: 6.0,
-    linesPerLook: 4,
-    // One style per line; see "motion" below for the two-style version.
-    looks: [
-        { font: "heavy", uppercase: true, color: "#ffffff", size: 1.0, tint: "#b0101c",
-          glow: { color: "#ff2a3a", radius: 14 }, enter: "slam", exit: "zoom" },
-        { font: "serif", uppercase: false, color: "#f3e3cc", size: 1.05, tint: "#8a6a4a",
-          glow: null, enter: "rise", exit: "lift" },
-        { font: "signature", uppercase: false, color: "#ffffff", size: 1.25, tint: "#0b6fa8",
-          glow: { color: "#29b6ff", radius: 16 }, enter: "drop", exit: "flicker" },
-        { font: "heavy", uppercase: true, color: "#ffe14d", size: 0.95, tint: "#a85a00",
-          glow: { color: "#ff9d00", radius: 12 }, outline: "#3a1c00", enter: "pop", exit: "spin" },
-        { font: "brush", uppercase: false, color: "#e3c2ff", size: 1.15, tint: "#5b1f8f",
-          glow: { color: "#a855f7", radius: 16 }, enter: "swing", exit: "fade" }
-    ],
-    // The fields below keep the shared helpers happy; the edit view draws its own.
-    line: { font: "heavy", weight: 400, uppercase: true, spacing: 0 },
-    fill: "#ffffff", rest: "#ffffff", restAlpha: 0.3,
-    singing: { color: "#ffffff" }, glow: null, echo: "none", stage: null
-};
-
-// Motion: the same lyric-edit view, but every look pairs two styles — the line's
-// own and an accent for the word the singer holds longest.
-profiles["motion"] = {
-    label: "Motion", icon: "animation",
-    mode: "kinetic",
-    sectionGap: 6.0,
-    linesPerLook: 4,
-    // Each look pairs two styles: the line's own, and an accent for the one
-    // word the singer leans on (set on its own row, bigger). Pairings follow
-    // the reference edits — heavy over serif, serif over script, and so on.
-    looks: [
-        // "BUT I'M / COMPLETE": white poster capitals, the held word in crimson serif.
-        { font: "heavy", uppercase: true, color: "#ffffff", size: 1.0, tint: "#b0101c",
-          glow: { color: "#ff2a3a", radius: 14 }, enter: "slam", exit: "zoom",
-          accent: { font: "serif", uppercase: true, color: "#ff3b47", size: 1.45,
-                    glow: { color: "#8a0010", radius: 18 }, enter: "rise" } },
-        // "BABY / baby": cream serif, the held word in rose script.
-        { font: "serif", uppercase: false, color: "#f3e3cc", size: 1.05, tint: "#8a6a4a",
-          glow: null, enter: "rise", exit: "lift",
-          accent: { font: "script", uppercase: false, color: "#e7a0a0", size: 1.7, tilt: -6,
-                    glow: null, enter: "swing" } },
-        // Neon script, with the held word as a white capital block lit in cyan.
-        { font: "signature", uppercase: false, color: "#ffffff", size: 1.25, tint: "#0b6fa8",
-          glow: { color: "#29b6ff", radius: 16 }, enter: "drop", exit: "flicker",
-          accent: { font: "heavy", uppercase: true, color: "#ffffff", size: 0.95,
-                    glow: { color: "#29b6ff", radius: 18 }, enter: "slam" } },
-        // Gold capitals, the held word as a white brush stroke in orange light.
-        { font: "heavy", uppercase: true, color: "#ffe14d", size: 0.95, tint: "#a85a00",
-          glow: { color: "#ff9d00", radius: 12 }, outline: "#3a1c00", enter: "pop", exit: "spin",
-          accent: { font: "brush", uppercase: false, color: "#ffffff", size: 1.5, tilt: -5,
-                    glow: { color: "#ff7a00", radius: 16 }, enter: "pop" } },
-        // "Make you / Forget": white serif, the held word in violet brush script.
-        { font: "serif", uppercase: false, color: "#ffffff", size: 1.05, tint: "#5b1f8f",
-          glow: { color: "#ffffff", radius: 10 }, enter: "rise", exit: "fade",
-          accent: { font: "brush", uppercase: false, color: "#c77dff", size: 1.5, tilt: -4,
-                    glow: { color: "#a855f7", radius: 18 }, enter: "swing" } }
-    ],
-    // The fields below keep the shared helpers happy; the edit view draws its own.
-    line: { font: "heavy", weight: 400, uppercase: true, spacing: 0 },
-    fill: "#ffffff", rest: "#ffffff", restAlpha: 0.3,
-    singing: { color: "#ffffff" }, glow: null, echo: "none", stage: null
-};
 
 // Reel: the edit treatment. Letters land instead of whole words, the stage moves
 // like a camera (a slow push across each line, a punch and jolt on every hit)
@@ -204,7 +78,7 @@ profiles["motion"] = {
 // Per look, on top of the edit fields:
 //   letters   animate letter by letter
 //   highlight colour that sweeps through a word as it is sung
-//   tint      unused by Reel (its backdrop is the album art); kept for "kinetic"
+//   tint      colour of the soft wash behind the text, where one is drawn
 //   punch     how hard this look's hits drive the camera (0..1)
 //   layout    "stack" or "stagger" (rows step left and right)
 //   enter     slam | cascade | scatter | type | focus | flip | stretch | split
@@ -404,6 +278,16 @@ profiles["reel"] = {
     singing: { color: "#ffffff" }, glow: null, echo: "none", stage: null
 };
 
+// Folio: lyrics as moving type on a two-tone printed page. Everything about it
+// lives in FolioLyrics.qml and folio/; this only names it.
+profiles["folio"] = {
+    label: "Folio", icon: "newsstand",
+    mode: "page",
+    line: { font: "serif", weight: 500, uppercase: false, spacing: 0 },
+    fill: "#ffffff", rest: "#ffffff", restAlpha: 0.3,
+    singing: { color: "#ffffff" }, glow: null, echo: "none", stage: null
+};
+
 // How letters land, per enter name. Distances are in ems of the line's size;
 // stagger is the delay between neighbouring letters in milliseconds.
 var letterMotion = {
@@ -452,7 +336,7 @@ var letterMotion = {
 };
 
 // Order the switcher shows them in.
-var order = ["default", "cinematic", "neon", "editorial", "nocturne", "neonScript", "kinetic", "motion", "reel"];
+var order = ["default", "cinematic", "folio", "reel"];
 
 function merge(base, over) {
     var out = {};

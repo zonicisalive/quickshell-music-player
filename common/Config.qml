@@ -10,9 +10,12 @@ Singleton {
     property var options: ({
         media: {
             filterDuplicatePlayers: true,
-            // Look of the lyric sheet; see components/lyricsProfiles.js. The lyrics
-            // button cycles through them on a double-click.
-            lyricsStyle: "reel",
+            // Look of the lyrics: "folio" | "reel" | "cinematic" | "default"; see
+            // components/lyricsProfiles.js. The style button steps through them.
+            lyricsStyle: "folio",
+            // Listen to the song and move its lyrics to where they are sung
+            // (needs pw-record and numpy)
+            lyricsAutoSync: true,
             lyricsCustomStyle: ({}),
             // Reel settings (see components/lyricsProfiles.js for the look ids):
             // camera strength "off" | "subtle" | "normal" | "strong"
@@ -24,7 +27,29 @@ Singleton {
             // lines per look; 0 changes only at pauses between sections
             reelLookChange: 4,
             // look ids to leave out of the rotation, e.g. ["follow", "comic"]
-            reelDisabledLooks: []
+            reelDisabledLooks: [],
+            // Folio settings. Page: "auto" turns dark for choruses | "light" | "dark"
+            folioPage: "auto",
+            // scene ids to leave out (see components/folio/folio.js)
+            folioDisabledScenes: [],
+            // how many lines a scene lasts at most
+            folioSceneChange: 3,
+            // "off" | "subtle" | "normal" | "strong"
+            folioCamera: "normal",
+            // react to the beat (needs cava): "off" | "light" | "strong"
+            folioBeats: "light",
+            // let how loud the music is move the page (needs cava)
+            folioFollow: true,
+            // carry a word over from one scene to the next
+            folioJoins: true,
+            // something to watch where nobody sings
+            folioInterludes: true,
+            // words act out how they are sung, with one accent colour
+            folioActing: true,
+            folioAccent: true,
+            // paper grain and motion blur
+            folioGrain: true,
+            folioBlur: true
         },
         // The standalone runs cava in mono, lowest bands first.
         appearance: {

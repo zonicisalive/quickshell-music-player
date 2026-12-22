@@ -1,0 +1,61 @@
+import QtQuick
+
+// A word in one of Folio's faces. Curve rendering keeps the outlines clean at
+// full-screen sizes and while the page is turning.
+Text {
+    id: text
+    required property var page
+    property string face: "serif"
+    property real size: 20
+    // The word this is, as wordsFor() gives it, so it can act out how it is
+    // sung and take the accent colour if the line turns on it.
+    property var sungWord: null
+    property color tone: "black"
+    // Where a word stretches from: 0 its left end, 0.5 its middle.
+    property real spread: 0
+    // To put before any other transform a scene gives it.
+    readonly property alias acting: acting
+
+    font.family: page.family(face)
+    font.weight: page.weight(face)
+    font.variableAxes: page.axes(face)
+    font.pixelSize: Math.max(1, size)
+    renderType: Text.CurveRendering
+    verticalAlignment: Text.AlignVCenter
+    textFormat: Text.PlainText
+    readonly property color paint: text.sungWord?.key ? text.page.accentFor(text.tone) : text.tone
+    // A whispered word stays a little lighter than the rest.
+    color: actor.soft > 0 ? Qt.alpha(text.paint, text.paint.a * (0.15 + 0.85 * actor.veil) * (1 - 0.25 * actor.soft)) : text.paint
+
+    FolioActor {
+        id: actor
+        page: text.page
+        sungWord: text.sungWord
+    }
+
+    transform: acting
+    Matrix4x4 {
+        id: acting
+        matrix: {
+            const wide = actor.wide, hit = actor.hit * actor.force, snap = actor.snap * (text.sungWord?.hold ?? 0);
+            if (wide === 1 && hit === 0 && snap === 0 && actor.shake === 0 && actor.veil === 1 && actor.waver === 0)
+                return Qt.matrix4x4();
+            const calm = 1 - 0.07 * actor.soft * (1 - actor.veil);
+            // A shout grows sideways only into the gaps beside it.
+            const grow = Math.min(0.32 * hit, 0.24 * text.size / Math.max(1, text.width));
+            const sx = wide * calm * (1 + grow) * (1 + 0.05 * snap);
+            const sy = calm * (1 + Math.min(0.32 * hit, grow + 0.12)) * (1 - 0.13 * snap + actor.waver);
+            const roll = actor.tremble * 0.05;
+            const w = text.width, h = text.height;
+            // It stretches from one point, and jumps about its middle.
+            const ox = text.spread * w, cx = ox + (w / 2 - ox) * wide, cy = h / 2;
+            const c = Math.cos(roll), s = Math.sin(roll);
+            const x = actor.tremble * text.size * 0.05;
+            const y = actor.soft * (1 - actor.veil) * text.size * 0.14;
+            return Qt.matrix4x4(c * sx, -s * sy, 0, cx - c * sx * w / 2 + s * sy * cy + x,
+                                s * sx, c * sy, 0, cy - s * sx * w / 2 - c * sy * cy + y,
+                                0, 0, 1, 0,
+                                0, 0, 0, 1);
+        }
+    }
+}

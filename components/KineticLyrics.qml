@@ -6,6 +6,7 @@ import Qt5Compat.GraphicalEffects as GE
 import "../common"
 import "../services"
 import "lyricsProfiles.js" as LyricsProfiles
+import "lyricsWords.js" as LyricsWords
 
 // Lyric-edit mode: one line at a time, words landing on their sung timestamps,
 // each line leaving as the next arrives, and the typographic look changing with
@@ -112,48 +113,8 @@ Item {
         return kin.looks[((slot % n) + n) % n];
     }
 
-    // Words with start and duration. Word-timed lyrics give them exactly; for
-    // line-timed ones the line's time is shared out by word length.
     function wordsFor(lineIndex: int): var {
-        const lines = LyricsService.lyricsLines;
-        if (lineIndex < 0 || lineIndex >= lines.length)
-            return [];
-        const line = lines[lineIndex];
-        const next = lineIndex + 1 < lines.length ? lines[lineIndex + 1].time : line.time + 4;
-
-        if (line.words && line.words.length > 0) {
-            const out = [];
-            let current = null;
-            for (let i = 0; i < line.words.length; i++) {
-                const part = line.words[i];
-                if (!current)
-                    current = { t: part.t, end: part.t + (part.d ?? 0), text: "" };
-                current.text += part.text ?? "";
-                current.end = Math.max(current.end, part.t + (part.d ?? 0));
-                if (part.sp || i === line.words.length - 1) {
-                    out.push({ t: current.t, d: Math.max(0.05, current.end - current.t), text: current.text });
-                    current = null;
-                }
-            }
-            return out;
-        }
-
-        const parts = (line.text ?? "").split(/\s+/).filter(part => part.length > 0);
-        if (parts.length === 0)
-            return [];
-        // Leave the tail of the gap as breathing room before the next line.
-        const span = Math.max(0.6, Math.min(next - line.time, 8)) * 0.8;
-        let total = 0;
-        for (const part of parts)
-            total += part.length + 1;
-        const out = [];
-        let at = line.time;
-        for (const part of parts) {
-            const share = span * (part.length + 1) / total;
-            out.push({ t: at, d: share, text: part });
-            at += share;
-        }
-        return out;
+        return LyricsWords.wordsFor(LyricsService.lyricsLines, lineIndex);
     }
 
     // ── Colour field ─────────────────────────────────────────────────────
@@ -219,56 +180,12 @@ Item {
     // sung and pulses the glow. "Beats" in the settings scales or stops it.
     readonly property real beatStrength: !kin.cam ? 0
         : (({ off: 0, light: 0.55, strong: 1 })[Config.options?.media?.reelBeats ?? "light"] ?? 0.55)
-    readonly property bool beatsOn: Appearance.animationsEnabled && kin.beatStrength > 0
-    // 0..1, snaps up on a beat and decays.
-    property real beatPulse: 0
-    property real _bassAverage: 0
-    property double _lastBeat: 0
+    readonly property real beatPulse: beats.pulse
 
-    CavaProcess {
-        id: beatSource
-        active: kin.beatsOn
-    }
-
-    Connections {
-        target: beatSource
-        enabled: kin.beatsOn
-        function onPointsChanged(): void {
-            kin.readBeat(beatSource.points);
-        }
-    }
-
-    function readBeat(points: var): void {
-        const count = points.length;
-        if (count < 4)
-            return;
-        // Stereo output mirrors the left channel, so the lowest bands meet in
-        // the middle; in mono they lead the list.
-        const stereo = Config.options?.appearance?.cava?.stereo ?? true;
-        const from = stereo ? Math.floor(count / 2) - 2 : 0;
-        let sum = 0;
-        for (let i = from; i < from + 4; i++)
-            sum += points[Math.max(0, Math.min(count - 1, i))];
-        const bass = sum / 4 / 1000;
-        const average = kin._bassAverage;
-        kin._bassAverage = average * 0.94 + bass * 0.06;
-        const now = Date.now();
-        // A real kick, well over the running level, and no faster than ~300 bpm.
-        if (bass > 0.16 && bass > average * 1.3 + 0.04 && now - kin._lastBeat > 200) {
-            kin._lastBeat = now;
-            const hit = Math.min(1, (bass - average) * 2.5) * kin.beatStrength;
-            kin.punch(hit * 0.8);
-            beatAnimation.stop();
-            beatAnimation.peak = hit;
-            beatAnimation.start();
-        }
-    }
-
-    SequentialAnimation {
-        id: beatAnimation
-        property real peak: 1
-        NumberAnimation { target: kin; property: "beatPulse"; to: beatAnimation.peak; duration: 40; easing.type: Easing.OutQuad }
-        NumberAnimation { target: kin; property: "beatPulse"; to: 0; duration: 280; easing.type: Easing.OutCubic }
+    LyricBeats {
+        id: beats
+        strength: kin.beatStrength
+        onHit: force => kin.punch(force * 0.8)
     }
 
     // How far through the current line we are, for the push-in.
@@ -556,7 +473,11 @@ Item {
             // Size follows the letter count, the way an edit sets it: start as big
             // as the panel allows and let the fit below shrink longer lines. A
             // two-word shout fills the panel; a long verse line settles smaller.
-            readonly property real baseSize: kin.height * (slot.letters ? 0.5 : 0.42) * (slot.look.size ?? 1.0)
+            readonly property real _rawBaseSize: kin.height * (slot.letters ? 0.5 : 0.42)
+                * (slot.look.size ?? 1.0) * (kin.host.sizeScale ?? 1.0)
+            readonly property real baseSize: (kin.host.kineticMaxSize ?? 0) > 0
+                ? Math.min(slot._rawBaseSize, kin.host.kineticMaxSize)
+                : slot._rawBaseSize
             // Size of the laid-out line, for the camera's headroom.
             readonly property real blockWidth: Math.max(block.width, slot.layout.width)
             readonly property real blockHeight: Math.max(block.height, slot.layout.height)
@@ -1258,6 +1179,7 @@ Item {
                                     styleColor: kin.host.styleColor(word.style.outline ?? "#000000")
 
                                     layer.enabled: !slot.letters && !!word.glowStyle && Appearance.effectsEnabled
+                                    layer.smooth: true
                                     layer.effect: GE.Glow {
                                         radius: word.glowStyle?.radius ?? 12
                                         samples: 1 + 2 * Math.ceil(word.glowStyle?.radius ?? 12)

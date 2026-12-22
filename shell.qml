@@ -31,7 +31,7 @@ ShellRoot {
             id: playerWidget
             player: playerWindow.activePlayer
             width: 420
-            height: lyricsExpanded ? 380 : 144
+            height: lyricsExpanded ? 420 : 144
 
             Behavior on height {
                 NumberAnimation {
@@ -40,5 +40,10 @@ ShellRoot {
                 }
             }
         }
+    }
+
+    // Opened from the player's full-view button; Escape closes it.
+    MediaFullView {
+        focusedScreen: playerWindow.screen
     }
 }

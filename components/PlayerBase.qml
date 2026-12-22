@@ -4,9 +4,6 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Mpris
 import "../common"
-import "../common"
-import "../common"
-import "../common"
 import "../services"
 
 /**
@@ -35,6 +32,7 @@ QtObject {
     readonly property string effectiveArtist: isYtMusicPlayer 
         ? YtMusic.currentArtist 
         : (player?.trackArtist ?? "")
+    readonly property string songKey: root.effectiveTitle + "\n" + root.effectiveArtist
     readonly property string effectiveArtUrl: isYtMusicPlayer
         ? YtMusic.currentThumbnail
         : MprisController.effectiveArtUrl(player)
@@ -96,6 +94,7 @@ QtObject {
     
     function previous(): void {
         root.slideDirection = -1
+        forwardAgain.restart()
         if (isYtMusicPlayer && YtMusic.canGoPrevious) {
             YtMusic.playPrevious()
         } else {
@@ -195,6 +194,13 @@ QtObject {
         artist: root.effectiveArtist
         album: root.player?.trackAlbum ?? ""
         cacheDirectory: root.artDownloadLocation
+    }
+
+    // Back to moving on: the song after one that was skipped back to comes by itself.
+    onEffectiveTitleChanged: if (root.slideDirection < 0) forwardAgain.restart()
+    property var forwardAgain: Timer {
+        interval: 2500
+        onTriggered: root.slideDirection = 1
     }
 
     property var clearArtTimer: Timer {

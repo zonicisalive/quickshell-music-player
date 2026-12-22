@@ -21,4 +21,6 @@ Singleton {
     function playPrevious(): void {}
     function playNext(): void {}
     function seek(seconds: real): void {}
+    function getVolume(): real { return 1; }
+    function setVolume(volume: real): void {}
 }

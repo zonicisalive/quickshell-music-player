@@ -8,6 +8,9 @@ Providers are tried in order of how well they sync, then how well they cover:
                    so it does not have everything.
 2. LRCLIB        - line-level, matched on title/artist/album/duration.
 3. NetEase       - line-level, catches tracks LRCLIB is missing.
+
+The last two are searched, so what they return has to be checked: see Song for
+what counts as the same song, and rank_of() for which recording of it.
 """
 
 from __future__ import annotations
@@ -17,11 +20,13 @@ import os
 import re
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
+from difflib import SequenceMatcher
 
 API = "https://lrclib.net/api"
 AMLL = "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main/spotify-lyrics"
@@ -36,6 +41,9 @@ REQUEST_DELAY = 0.25
 USER_AGENT = "QS-Music-Player/1.1 (https://github.com/zonicisalive/quickshell-music-player/)"
 
 STAMP = re.compile(r"\[(\d{1,3}):(\d{2}(?:[.:]\d{1,3})?)\]")
+# Enhanced LRC times every word as well: <00:12.34>word
+WORD_STAMP = re.compile(r"<(\d{1,3}):(\d{2}(?:[.:]\d{1,3})?)>")
+OFFSET = re.compile(r"^\s*\[offset:\s*([+-]?\d+)\s*\]", re.IGNORECASE | re.MULTILINE)
 # TTML clock values: 12.5s, 01:02.345 or 01:02:03.456
 CLOCK = re.compile(r"^(?:(\d+):)?(?:(\d+):)?(\d+(?:\.\d+)?)s?$")
 SPOTIFY_ID = re.compile(r"^[A-Za-z0-9]{22}$")
@@ -61,47 +69,221 @@ def get_json_with(url: str, headers: dict):
     except urllib.error.HTTPError as exc:
         if exc.code != 429:
             raise
-        retry_after = float(exc.headers.get("Retry-After", "1"))
-        time.sleep(max(0, retry_after))
+        # The shell asks again later by itself; don't hold the others up for long.
+        wait = exc.headers.get("Retry-After") or "1"
+        if not wait.isdigit() or int(wait) > 3:
+            raise
+        time.sleep(int(wait))
         response = urllib.request.urlopen(request, timeout=TIMEOUT)
     with response:
         return json.loads(response.read().decode("utf-8", "replace"))
 
 
+def clock(minutes: str, seconds: str) -> float:
+    return int(minutes) * 60 + float(seconds.replace(":", "."))
+
+
+def timed_words(raw: str) -> list:
+    """The words of an enhanced LRC line, in the shape parse_ttml() gives."""
+    marks = list(WORD_STAMP.finditer(raw))
+    words = []
+    for i, mark in enumerate(marks):
+        begin = clock(*mark.groups())
+        last = i + 1 == len(marks)
+        piece = raw[mark.end():len(raw) if last else marks[i + 1].start()]
+        if not piece.strip():
+            continue
+        end = begin + 0.4 if last else clock(*marks[i + 1].groups())
+        words.append({"t": round(begin, 3), "d": round(max(0.05, end - begin), 3),
+                      "text": piece.strip(), "sp": last or piece[-1:].isspace()})
+    return words
+
+
 def parse_lrc(lrc: str) -> list:
     out = []
+    # In thousandths; more than nothing means everything comes sooner.
+    offset = OFFSET.search(lrc)
+    early = int(offset.group(1)) / 1000 if offset else 0.0
     for raw in lrc.splitlines():
         stamps = list(STAMP.finditer(raw))
         if not stamps:
             continue
-        text = raw[stamps[-1].end():].strip()
+        rest = raw[stamps[-1].end():]
+        text = re.sub(r"\s+", " ", WORD_STAMP.sub("", rest)).strip()
+        words = timed_words(rest) if len(stamps) == 1 else []
+        for word in words:
+            word["t"] = round(max(0.0, word["t"] - early), 3)
         for stamp in stamps:
-            minutes = int(stamp.group(1))
-            seconds = float(stamp.group(2).replace(":", "."))
-            out.append({"t": round(minutes * 60 + seconds, 3), "text": text})
+            line = {"t": round(max(0.0, clock(*stamp.groups()) - early), 3), "text": text}
+            if words:
+                line["words"] = words
+            out.append(line)
     out.sort(key=lambda line: line["t"])
     return out
 
 
-def normalize(value: str) -> str:
-    return re.sub(r"[^\w\s]", " ", (value or "").lower()).strip()
+# ── Is it the same song? ────────────────────────────────────────────────────
+
+# What tells recordings of a song apart. Only looked for in brackets or after a
+# dash, so "Live Your Life" is not a concert.
+VERSIONS = {
+    "live": r"\blive\b(?=\W*(?:$|\d|(?:at|in|from|on|version|session|performance|acoustic|recording|"
+            r"edit|remaster(?:ed)?|video|audio)\b))|\bunplugged\b|\bconcert\b|\bsessions?\b",
+    "acoustic": r"\bacoustic\b|\bstripped\b|\bpiano version\b",
+    "remix": r"\bremix(ed)?\b|\bmashup\b|\bbootleg\b|\brework\b",
+    "fast": r"\bsped[ -]?up\b|\bspeed up\b|\bnightcore\b",
+    "slow": r"\bslowed\b",
+    "instrumental": r"\binstrumental\b|\bkaraoke\b",
+    "demo": r"\bdemo\b",
+    "cover": r"\bcover\b",
+    "extended": r"\bextended\b",
+    "again": r"\btaylor'?s version\b|\bre-?recorded\b",
+}
+VERSIONS = {name: re.compile(rule) for name, rule in VERSIONS.items()}
+# Notes that say nothing about which song it is.
+NOTE = re.compile(
+    r"\b(feat|ft|featuring|with|prod|from|remaster(ed)?|mono|stereo|explicit|clean|edit|version|"
+    r"mix|deluxe|bonus|official|video|audio|lyrics?|visuali[sz]er|hd|hq|4k|mv|ost|soundtrack|"
+    r"single|album|original|anniversary|edition|interlude|intro|outro|skit)\b")
+GUEST = re.compile(r"\s+[(\[]?\b(feat|ft|featuring)\b\.?\s.*$", re.IGNORECASE)
+BRACKET = re.compile(r"[(\[（【［]([^()\[\]（）【】［］]*)[)\]）】］]")
+DASH = re.compile(r"\s+[-–—|]\s+")
 
 
-def overlaps(wanted: str, got: str) -> bool:
-    wanted, got = normalize(wanted), normalize(got)
-    if not wanted or not got:
+def plain(value: str) -> str:
+    """Lower case, without accents, and with one kind of apostrophe."""
+    value = unicodedata.normalize("NFKD", value or "")
+    value = re.sub("[\u0300-\u036f]", "", value)
+    value = unicodedata.normalize("NFC", value).casefold()
+    return re.sub("[\u2018\u2019\u00b4`]", "'", value).replace("&", " and ").replace("$", "s").strip()
+
+
+def squash(value: str) -> str:
+    """Only the letters and digits, so spacing and punctuation don't count."""
+    value = plain(value)
+    kept = "".join(c for c in value if unicodedata.category(c)[0] in "LNM")
+    # A name made of signs alone ("+", "...") is all it has.
+    return kept or re.sub(r"\s", "", value)
+
+
+def scripts(value: str) -> set:
+    return {unicodedata.name(c, "?").split()[0] for c in value if c.isalpha()}
+
+
+def alike(a: str, b: str) -> bool:
+    """The same squashed name, give or take a slip in a long one."""
+    if not a or not b:
         return False
-    if wanted in got or got in wanted:
+    if a == b:
         return True
-    wanted_words = {w for w in wanted.split() if len(w) > 3}
-    return bool(wanted_words & set(got.split()))
-
-
-def looks_like(candidate: dict, title: str, artist: str) -> bool:
-    if not candidate.get("syncedLyrics"):
+    if min(len(a), len(b)) < 8 or re.sub(r"\D", "", a) != re.sub(r"\D", "", b):
         return False
-    return (overlaps(title, candidate.get("trackName", ""))
-            and overlaps(artist, candidate.get("artistName", "")))
+    return SequenceMatcher(None, a, b).ratio() >= 0.9
+
+
+def artist_names(artist: str) -> list:
+    """Every name in a credit, the whole of it first."""
+    artist = re.sub(r"\s+-\s+topic$|\s*vevo$", "", artist.strip(), flags=re.IGNORECASE)
+    parts = re.split(r"\s*[,;/&+、，]\s*|\s+(?:feat\.?|ft\.?|featuring|and|with|x|vs\.?)\s+", artist, flags=re.IGNORECASE)
+    out = []
+    for name in [artist] + parts:
+        name = squash(re.sub(r"^the\s+", "", name.strip(), flags=re.IGNORECASE))
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
+class Song:
+    """A title taken apart: what it is called, and which recording it is."""
+
+    def __init__(self, title: str, artist: str):
+        self.artists = artist_names(artist)
+        # Ripped files: "05 - Song".
+        title = re.sub(r"^(?:0\d\s+|\d{1,2}\s*[-.]\s+)(?=\S)", "", title.strip())
+        # Video titles: "Artist - Song (Official Video)".
+        sides = DASH.split(title, maxsplit=1)
+        if len(sides) == 2:
+            who = GUEST.sub("", BRACKET.sub(" ", sides[0])).strip()
+            # Not "Black Sabbath - 2009 Remaster", a song called like its band.
+            note = plain(BRACKET.sub(" ", sides[1]))
+            only_note = any(rule.search(note) for rule in VERSIONS.values()) or not re.sub(r"[\W\d]", "", NOTE.sub("", note))
+            if set(artist_names(who)) & set(self.artists) and not only_note:
+                title = sides[1]
+        title = title.strip()
+        self.versions = set()
+        names = []
+
+        def note(text: str) -> bool:
+            """Whether an aside is about the recording, not part of the name."""
+            low = plain(text)
+            found = {name for name, rule in VERSIONS.items() if rule.search(low)}
+            self.versions |= found
+            return bool(found) or bool(NOTE.search(low)) or bool(re.fullmatch(r"\W*\d{4}\W*", low))
+
+        asides = [aside for aside in BRACKET.findall(title) if not note(aside)]
+        bare = BRACKET.sub(" ", title).strip()
+        # A name can be nothing but a bracket.
+        bare = GUEST.sub("", bare).strip() or title
+        parts = DASH.split(bare)
+        while len(parts) > 1 and note(parts[-1]):
+            parts.pop()
+        # What to search for: the name without its notes.
+        self.title = " - ".join(parts).strip()
+        whole = " ".join([self.title] + asides)
+        for name in [self.title, whole, parts[0]] + asides + re.split(r"\s*[/;\x00\x1f]\s*", self.title):
+            name = squash(name)
+            if name and name not in names:
+                names.append(name)
+        # The first two are the song's name; the others only might be.
+        self.main = {squash(self.title), squash(whole)}
+        self.names = names
+        # "Ni**as": the stars stand for letters.
+        self.censored = None
+        if re.search(r"\w\*+|\*+\w", self.title):
+            rule = "".join("." if c == "*" else re.escape(c) for c in re.sub(r"[^\w*]", "", plain(self.title)))
+            self.censored = re.compile(rule + r"\Z")
+
+    def same_title(self, other: "Song") -> bool:
+        for mine, theirs in ((self.main, other.names), (other.main, self.names)):
+            if any(alike(a, b) for a in mine for b in theirs):
+                return True
+        return any(a.censored and any(a.censored.match(name) for name in b.main)
+                   for a, b in ((self, other), (other, self)))
+
+    def same_artist(self, other: "Song") -> bool:
+        return any(alike(a, b) for a in self.artists for b in other.artists)
+
+    def foreign_artist(self, other: "Song") -> bool:
+        """The credit is in another script, so the names can't be compared."""
+        mine, theirs = scripts("".join(self.artists)), scripts("".join(other.artists))
+        return bool(mine and theirs) and not mine & theirs
+
+
+# How well an answer fits: the right recording, probably, or only if there is
+# nothing better. None is not at all.
+RIGHT, LIKELY, DOUBTFUL = 0, 1, 2
+
+
+def rank_of(wanted: Song, got: Song, duration, length):
+    if not wanted.same_title(got):
+        return None
+    gap = abs(length - duration) if duration and length else None
+    if not wanted.same_artist(got):
+        # Then only the length can vouch for it.
+        if gap is None or gap > 2 or not wanted.foreign_artist(got):
+            return None
+        return LIKELY
+    same = wanted.versions == got.versions
+    if gap is None:
+        return RIGHT if same and not duration else DOUBTFUL
+    # Lyrics written for another length run out of step with the song.
+    if gap <= 4:
+        return RIGHT if same else LIKELY
+    if gap <= 10:
+        return LIKELY if same else DOUBTFUL
+    if same and gap <= min(20, duration * 0.1):
+        return DOUBTFUL
+    return None
 
 
 def first_line_time(lines: list):
@@ -111,50 +293,79 @@ def first_line_time(lines: list):
     return None
 
 
+def in_step(a: list, b: list) -> bool:
+    """Whether two uploads put their lines at the same times. The words are not
+    compared: they may be spelt or translated differently."""
+    few, many = sorted(([line["t"] for line in lines if line.get("text", "").strip()]
+                        for lines in (a, b)), key=len)
+    if not few:
+        return False
+    met, at = 0, 0
+    for t in few:
+        while at + 1 < len(many) and abs(many[at + 1] - t) <= abs(many[at] - t):
+            at += 1
+        met += abs(many[at] - t) <= 0.4
+    return met >= 0.6 * len(few)
+
+
 def pick_by_consensus(candidates: list, duration) -> list:
     """The parsed lines most uploads agree on.
 
     LRCLIB holds many uploads of a popular song and a few are synced to a
     different master or just mistimed (Reminder has six uploads twelve seconds
-    late, one of them the exact album match). Uploads are grouped by when
-    their first line starts and the biggest group wins; within it, the upload
-    whose length is closest to the track's.
+    late, one of them the exact album match). The upload whose lines are in step
+    with the most others wins, and among equals the one whose length is closest
+    to the track's.
     """
-    groups = {}
-    for lines, length in candidates:
-        start = first_line_time(lines)
-        if start is None:
-            continue
-        key = round(start * 2) / 2  # half-second buckets
-        # Fold a neighbouring bucket in, so 11.26 and 11.5 count as one.
-        for near in (key - 0.5, key + 0.5):
-            if near in groups:
-                key = near
-                break
-        gap = abs(length - float(duration)) if duration and length else 0.0
-        groups.setdefault(key, []).append((gap, lines))
-    if not groups:
+    usable = [(lines, length) for lines, length in candidates if first_line_time(lines) is not None]
+    if not usable:
         return []
-    best = max(groups.values(), key=lambda group: len(group))
-    best.sort(key=lambda pair: pair[0])
-    return best[0][1]
+    friends = [sum(in_step(lines, other) for other, _ in usable) for lines, _ in usable]
+    group = [upload for upload, count in zip(usable, friends) if count >= 0.75 * max(friends)]
+
+    def sung(lines: list) -> list:
+        return [line["t"] for line in lines if line.get("text", "").strip()]
+
+    # Some leave lines out, so the usual number of them is the better sign.
+    usual = sorted(len(sung(lines)) for lines, _ in group)[len(group) // 2]
+
+    def score(upload: tuple) -> tuple:
+        lines, length = upload
+        gap = abs(length - float(duration)) if duration and length else 0.0
+        # Lines after the end are for something longer.
+        over = bool(duration) and sung(lines)[-1] > float(duration) + 3
+        return over, gap > 2, abs(len(sung(lines)) - usual), gap
+
+    return min(group, key=score)[0]
 
 
-def find_lyrics(title: str, artist: str, album: str, duration) -> list:
+def find_lyrics(title: str, artist: str, album: str, duration) -> tuple:
+    """The best lines LRCLIB has and how well they fit, or ([], None)."""
+    wanted = Song(title, artist)
+    lead = artist.strip()
+    leads = re.split(r"\s*[,;]\s*", re.sub(r"\s+-\s+topic$|\s*vevo$", "", lead, flags=re.IGNORECASE))
+
+    def search(name: str, by: str) -> str:
+        return "%s/search?track_name=%s&artist_name=%s" % (API, q(name), q(by))
+
     exact = []
     if album and duration:
         exact.append(
             "%s/get?track_name=%s&artist_name=%s&album_name=%s&duration=%d"
             % (API, q(title), q(artist), q(album), int(duration))
         )
-    exact.append("%s/search?track_name=%s&artist_name=%s" % (API, q(title), q(artist)))
-    # The broad free-text search is only a fallback for when the exact
-    # lookups found nothing usable.
-    broad = "%s/search?q=%s" % (API, q("%s %s" % (title, artist)))
+    # As the player has it, and by the bare name with only the first artist:
+    # uploads seldom carry the same notes and guests. A search gives at most
+    # twenty, so both are worth asking.
+    exact.append(search(title, lead))
+    if (wanted.title, leads[0]) != (title, lead):
+        exact.append(search(wanted.title, leads[0]))
+    # The free-text searches are only for when those found nothing that fits.
+    broad = ["%s/search?q=%s" % (API, q("%s %s" % (wanted.title, name))) for name in leads[:2]]
 
     had_response = False
     last_error = None
-    candidates = []
+    ranked = {RIGHT: [], LIKELY: [], DOUBTFUL: []}
     seen = set()
 
     def take(payload) -> None:
@@ -162,36 +373,45 @@ def find_lyrics(title: str, artist: str, album: str, duration) -> list:
             if not isinstance(candidate, dict) or candidate.get("id") in seen:
                 continue
             seen.add(candidate.get("id"))
-            if not looks_like(candidate, title, artist):
+            if not candidate.get("syncedLyrics"):
                 continue
-            lines = parse_lrc(candidate.get("syncedLyrics") or "")
-            if lines:
-                candidates.append((lines, float(candidate.get("duration") or 0)))
+            length = float(candidate.get("duration") or 0)
+            got = Song(candidate.get("trackName") or "", candidate.get("artistName") or "")
+            rank = rank_of(wanted, got, duration, length)
+            if rank is None:
+                continue
+            lines = parse_lrc(candidate["syncedLyrics"])
+            if first_line_time(lines) is not None:
+                ranked[rank].append((lines, length))
 
-    # The exact lookups go out together; consensus needs the search results
-    # anyway, and asking in parallel keeps this as fast as the old first-hit path.
-    with ThreadPoolExecutor(max_workers=len(exact)) as pool:
-        futures = [pool.submit(get_json, url) for url in exact]
-        for future in futures:
-            try:
-                take(future.result())
-                had_response = True
-            except (urllib.error.URLError, ValueError, OSError) as exc:
-                last_error = exc
+    def ask(urls: list) -> None:
+        nonlocal had_response, last_error
+        # They go out together; the vote needs all of them anyway.
+        with ThreadPoolExecutor(max_workers=len(urls)) as pool:
+            for future in [pool.submit(get_json, url) for url in urls]:
+                try:
+                    take(future.result())
+                    had_response = True
+                except urllib.error.HTTPError as exc:
+                    # "/get" has no such song, which is an answer.
+                    if exc.code == 404:
+                        had_response = True
+                    else:
+                        last_error = exc
+                except (urllib.error.URLError, ValueError, OSError) as exc:
+                    last_error = exc
 
-    if not candidates:
+    ask(exact)
+    if not ranked[RIGHT] and not ranked[LIKELY]:
         time.sleep(REQUEST_DELAY)
-        try:
-            take(get_json(broad))
-            had_response = True
-        except (urllib.error.URLError, ValueError, OSError) as exc:
-            last_error = exc
+        ask(broad)
 
-    if candidates:
-        return pick_by_consensus(candidates, duration)
+    for rank in (RIGHT, LIKELY, DOUBTFUL):
+        if ranked[rank]:
+            return pick_by_consensus(ranked[rank], duration), rank
     if not had_response and last_error is not None:
         raise last_error
-    return []
+    return [], None
 
 
 def get_text(url: str, headers: dict = None, timeout: float = TIMEOUT) -> str:
@@ -226,15 +446,23 @@ def span_role(node) -> str:
 def leaf_spans(node, out: list) -> None:
     """Word spans in document order. Background vocals, translations and
     romanisations carry their own timing but would double up the line."""
+    def gap(between: str) -> None:
+        # A space after something left out still parts the words around it.
+        if out and any(ch.isspace() for ch in between):
+            out[-1]["tail"] += " "
+
     for child in node:
         if local_name(child.tag) != "span":
             continue
         if span_role(child) in ("x-bg", "x-translation", "x-roman"):
+            gap(child.tail or "")
             continue
         if any(local_name(inner.tag) == "span" for inner in child):
             leaf_spans(child, out)
+            gap(child.tail or "")
             continue
         if not (child.text or "").strip():
+            gap((child.text or "") + (child.tail or ""))
             continue
         out.append({
             "begin": ttml_seconds(child.attrib.get("begin", "")),
@@ -242,6 +470,32 @@ def leaf_spans(node, out: list) -> None:
             "text": child.text,
             "tail": child.tail or "",
         })
+
+
+def span_words(span: dict) -> list:
+    """The words of one timed span. Usually it is a word or a syllable, with the
+    space after it outside; some files put the space inside, non-breaking or
+    not, or time a few words together, which then share the time by length."""
+    text = span["text"].replace("\u200b", "").replace("\ufeff", "")
+    parts = text.split()
+    if not parts:
+        return []
+    end = span["end"] if span["end"] is not None else span["begin"]
+    whole = max(0.0, end - span["begin"])
+    total = sum(len(part) for part in parts)
+    words, done = [], 0
+    for part in parts:
+        words.append({
+            "t": round(span["begin"] + whole * done / total, 3),
+            "d": round(whole * len(part) / total, 3),
+            "text": part,
+            "sp": True,
+        })
+        done += len(part)
+    # A syllable: "cup"+"boards" have no space between them while "wait" does.
+    # Carried as a flag the renderer can group and wrap on.
+    words[-1]["sp"] = text[-1:].isspace() or span["tail"][:1].isspace()
+    return words
 
 
 def parse_ttml(raw: str) -> list:
@@ -257,21 +511,13 @@ def parse_ttml(raw: str) -> list:
         spans = []
         leaf_spans(node, spans)
         words = []
-        text = ""
         for span in spans:
             if span["begin"] is None:
                 continue
-            end = span["end"] if span["end"] is not None else span["begin"]
-            # A TTML span is a syllable, not a word: "cup"+"boards" have no
-            # space between them while "wait" does. The gap lives in the tail,
-            # so carry it as a flag the renderer can group and wrap on.
-            words.append({
-                "t": span["begin"],
-                "d": round(max(0.0, end - span["begin"]), 3),
-                "text": span["text"],
-                "sp": bool(span["tail"] and span["tail"][:1].isspace()),
-            })
-            text += span["text"] + span["tail"]
+            if words and span["text"][:1].isspace():
+                words[-1]["sp"] = True
+            words += span_words(span)
+        text = "".join(word["text"] + (" " if word["sp"] else "") for word in words)
 
         text = text.strip()
         if text and words:
@@ -279,7 +525,7 @@ def parse_ttml(raw: str) -> list:
             continue
 
         # A line with no usable word spans still carries its own timing.
-        plain = "".join(node.itertext()).strip()
+        plain = " ".join("".join(node.itertext()).split())
         if plain:
             lines.append({"t": start, "text": plain})
 
@@ -313,43 +559,53 @@ def fetch_amll(spotify_id: str) -> list:
 CREDIT = re.compile(
     r"^\s*(作词|作曲|编曲|制作人|制作|监制|混音|母带|录音|和声|和音|吉他|贝斯|鼓|键盘|弦乐|"
     r"出品|发行|策划|统筹|企划|OP|SP|词|曲|"
-    r"lyricist|lyrics?|composer|composed by|written by|writer|producer|produced by|"
+    r"lyricist|lyrics?|composer|composed by|written by|(?:co-?)?writers?|producers?|produced by|"
+    r"artists?|singer|song|title|album|co-?producers?|sample[sd]?|"
     r"arranger|arranged by|mix(ing)?( engineer)?|master(ing)?( engineer)?|recording|"
     r"vocal( producer)?|guitar|bass|drums|keyboards?|strings|publisher|label)"
     r"\s*(by)?\s*[:：]", re.IGNORECASE)
 
 
-def drop_credits(lines: list) -> list:
-    return [line for line in lines if not CREDIT.match(line.get("text", ""))]
+# A heading rather than something sung: "[Verse 2]", "(Part I)".
+HEADING = re.compile(r"^\s*(?:[\[［【].*[\]］】]|\(part\s+\w+\))\s*$", re.IGNORECASE)
 
 
-def fetch_netease(title: str, artist: str, duration) -> list:
-    found = get_json_with("%s/search/get?s=%s&type=1&limit=5"
-                          % (NETEASE, q("%s %s" % (title, artist))), NE_HEADERS)
+def drop_credits(lines: list, song: Song = None) -> list:
+    kept = [line for line in lines if not CREDIT.match(line.get("text", ""))
+            and not HEADING.match(line.get("text", ""))]
+    # Many open with the song's own name: "Dynamite - BTS (防弹少年团)".
+    if song and kept and DASH.search(kept[0].get("text", "")):
+        name, by = DASH.split(kept[0]["text"], maxsplit=1)
+        if song.same_title(Song(name, "")) and set(artist_names(BRACKET.sub(" ", by))) & set(song.artists):
+            kept = kept[1:]
+    return kept
+
+
+def fetch_netease(title: str, artist: str, duration) -> tuple:
+    """As find_lyrics()."""
+    wanted = Song(title, artist)
+    lead = re.split(r"\s*[,;]\s*", re.sub(r"\s+-\s+topic$|\s*vevo$", "", artist.strip(), flags=re.IGNORECASE))[0]
+    found = get_json_with("%s/search/get?s=%s&type=1&limit=10"
+                          % (NETEASE, q("%s %s" % (wanted.title, lead))), NE_HEADERS)
     songs = ((found or {}).get("result") or {}).get("songs") or []
 
     matches = []
     for song in songs:
-        if not overlaps(title, song.get("name", "")):
-            continue
-        names = " ".join(a.get("name", "") for a in song.get("artists") or [])
-        if not overlaps(artist, names):
-            continue
-        gap = abs((song.get("duration", 0) / 1000.0) - float(duration)) if duration else 0.0
-        matches.append((gap, song))
+        names = ", ".join(a.get("name") or "" for a in song.get("artists") or [])
+        length = (song.get("duration") or 0) / 1000.0
+        rank = rank_of(wanted, Song(song.get("name") or "", names), duration, length)
+        if rank is not None:
+            matches.append((rank, abs(length - duration) if duration and length else 0.0, song))
 
-    # Masters differ in length between services, so rank by how close the
-    # runtime is rather than discarding everything outside a fixed window.
-    matches.sort(key=lambda pair: pair[0])
-    for gap, song in matches:
-        if duration and gap > 20:
-            break
+    matches.sort(key=lambda match: match[:2])
+    for rank, _, song in matches[:4]:
         payload = get_json_with("%s/song/lyric?id=%s&lv=1&kv=1&tv=-1"
                                 % (NETEASE, song.get("id")), NE_HEADERS)
-        lines = drop_credits(parse_lrc(((payload or {}).get("lrc") or {}).get("lyric") or ""))
-        if lines:
-            return lines
-    return []
+        lines = drop_credits(parse_lrc(((payload or {}).get("lrc") or {}).get("lyric") or ""), wanted)
+        # One line is a notice ("instrumental, please enjoy"), not lyrics.
+        if sum(bool(line["text"]) for line in lines) > 2:
+            return lines, rank
+    return [], None
 
 
 def main() -> None:
@@ -360,6 +616,11 @@ def main() -> None:
     request_id = args[4].strip() if len(args) > 4 else ""
     spotify_id = args[5].strip() if len(args) > 5 else ""
 
+    # Some players put it all in the title: "Artist - Song".
+    if title and not artist:
+        sides = DASH.split(title, maxsplit=1)
+        if len(sides) == 2:
+            artist, title = (side.strip() for side in sides)
     if not title or not artist:
         emit({"status": "no_info"}, request_id)
         return
@@ -374,7 +635,7 @@ def main() -> None:
     # or dead provider only costs its own timeout instead of delaying the ones
     # behind it, and one failing never stops the others being heard.
     providers = (
-        ("amll", lambda: fetch_amll(spotify_id)),
+        ("amll", lambda: (fetch_amll(spotify_id), RIGHT)),
         ("lrclib", lambda: find_lyrics(title, artist, album, duration)),
         ("netease", lambda: fetch_netease(title, artist, duration)),
     )
@@ -401,31 +662,36 @@ def main() -> None:
             if name in results or not future.done():
                 continue
             try:
-                results[name] = future.result() or []
+                results[name] = future.result()
             except Exception as exc:
                 last_error = exc
-                results[name] = []
+                results[name] = ([], None)
 
         # Walk in priority order: stop at the first provider still thinking,
-        # take the first one that answered with lyrics.
+        # take the first one that has the right recording.
         for name, _ in pending:
             if name not in results:
                 break
-            if results[name]:
-                answer(name, results[name])
+            if results[name][0] and results[name][1] == RIGHT:
+                answer(name, results[name][0])
 
-        # A lower-priority provider has lyrics while a better one is still
-        # thinking. Give the better one a short grace, then stop waiting — a
+        # What there is, the best fit first and then by priority.
+        have = [name for name, _ in pending if name in results and results[name][0]]
+        fallback = min(have, key=lambda name: results[name][1], default=None)
+        if len(results) == len(pending):
+            if fallback is not None:
+                answer(fallback, results[fallback][0])
+            break
+
+        # Lyrics are in while a provider that may have better ones is still
+        # thinking. Give it a short grace, then stop waiting — a
         # stalled connection should not hold a good answer hostage.
-        fallback = next((n for n, _ in pending if results.get(n)), None)
         if fallback is not None:
             if fallback_since is None:
                 fallback_since = time.monotonic()
             elif time.monotonic() - fallback_since >= FALLBACK_GRACE:
-                answer(fallback, results[fallback])
+                answer(fallback, results[fallback][0])
 
-        if len(results) == len(pending):
-            break
         time.sleep(0.05)
 
     if last_error is not None:

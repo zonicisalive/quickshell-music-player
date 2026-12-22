@@ -9,3 +9,4 @@ AlbumArtPlayer 1.0 AlbumArtPlayer.qml
 LyricsPlayer 1.0 LyricsPlayer.qml
 LyricsSplitPlayer 1.0 LyricsSplitPlayer.qml
 FullPlayer 1.0 FullPlayer.qml
+MediaFullView 1.0 MediaFullView.qml
