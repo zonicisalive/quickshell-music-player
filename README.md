@@ -24,6 +24,8 @@ An animated MPRIS music player for Quickshell with synced lyrics set as moving t
 
 ![The full view](assets/full-view.webp)
 
+**Light on slow computers.** Folio's lyrics take about 4 to 6% of one core on a Ryzen 5 7600X, and the player's small window about 160 MB of memory, half of it for graphics. Only the scene on screen is kept, with the next one built just before it is needed. If a computer can't keep up, a performance mode turns itself on; see [Slow computers](#slow-computers).
+
 **It hears the beat.** With `cava` installed, Folio and Reel react to the kick, and Folio follows how loud the song is.
 
 **A player that adapts.** The card takes its colours from the album art, morphs smoothly between the compact bar and the lyrics sheet, and its volume control adjusts the player's own audio stream rather than the whole system.
@@ -125,6 +127,16 @@ Settings live in `common/Config.qml`, under `media`:
 
 Folio scene ids are in `components/folio/folio.js` and `components/folio/kit.js`. The scenes in `kit.js` are recipes of a line or two, and the 3D stories in `components/folio/stage.js` are two short functions each, so a new one needs no new QML. Between two 3D scenes one camera goes from the first to the second; the ways it can take are in `components/folio/cross.js`. Only the scene on screen is loaded, and the next one is built about a second before it is needed. Reel look ids, and everything else a look is made of, are in `components/lyricsProfiles.js`. The file documents every field, so a new theme or Reel look only needs an entry there.
 
+### Slow computers
+
+`folioLight` is `"auto"` to begin with. If playback still isn't smooth, set these in `common/Config.qml`:
+
+- `folioLight: "on"` for performance mode from the start.
+- `folioBeats: "off"` and `folioFollow: false` so that Folio doesn't react to the sound.
+- `lyricsAutoSync: false` to stop listening for the lyrics' timing.
+
+The optional speech model isn't needed, and is best left out on a computer with little memory.
+
 Colours, rounding, type sizes and animation speed are set in `common/Appearance.qml`:
 
 - `fontSizeScale` scales all text.
@@ -150,7 +162,8 @@ quickshell-music-player/
 │   └── MprisController.qml    Active player and stream volume
 ├── scripts/lyrics/
 │   ├── lyrics.py              AMLL, lrcmux, LRCLIB and NetEase fetcher
-│   └── sync.py, voices.py     Hears how early or late the lyrics are
+│   ├── sync.py, voices.py     Hears how early or late the lyrics are
+│   └── letters.py             The optional speech model
 ├── common/                    Theme tokens, shared widgets, settings, cava
 └── assets/                    Preview video and lyric fonts
 ```
