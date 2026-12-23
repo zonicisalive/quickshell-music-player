@@ -37,7 +37,7 @@ var profiles = {
         line: { font: "theme", weight: 700, uppercase: false, spacing: 0 },
         fill: "theme", rest: "themeText", restAlpha: 0.28,
         singing: { color: "#ffffff" },
-        glow: { color: "theme", radius: 7, strength: 0.55 },
+        glow: { color: "theme", radius: 14, strength: 0.45 },
         echo: "none",
         stage: null
     },
@@ -47,13 +47,12 @@ var profiles = {
         label: "Cinematic", icon: "movie",
         size: 1.2,
         line: { font: "heavy", weight: 400, uppercase: true, spacing: 1 },
-        fill: "#ffffff", rest: "#ffffff", restAlpha: 0.26, activeRestAlpha: 0.48,
+        fill: "#f8f1e6", rest: "#f8f1e6", restAlpha: 0.26, activeRestAlpha: 0.52,
         singing: { color: "#ffffff" },
-        glow: { color: "#ffffff", radius: 14, strength: 0.7 },
-        lineGlow: { color: "#ffffff", radius: 12, strength: 0.45 },
+        glow: { color: "#ffb3a0", radius: 16, strength: 0.45 },
         echo: "none",
         stage: {
-            giant: { font: "serif", weight: 900, uppercase: true, color: "#c0141f", opacity: 0.42 },
+            giant: { font: "serif", weight: 900, uppercase: true, color: "#9c1019", opacity: 0.45 },
             accent: null
         }
     }
@@ -291,6 +290,10 @@ profiles["folio"] = {
 // How letters land, per enter name. Distances are in ems of the line's size;
 // stagger is the delay between neighbouring letters in milliseconds.
 var letterMotion = {
+    // For fast lines: the word whole, a short way, at once.
+    quickPop:  { scale: 1.3, x: 0, y: 0, rot: 0, spread: 0, dur: 150, stagger: 0, ease: "OutCubic" },
+    quickRise: { scale: 1.0, x: 0, y: 0.3, rot: 0, spread: 0, dur: 160, stagger: 0, ease: "OutCubic" },
+    quickLean: { scale: 1.0, x: -0.2, y: 0, rot: 0, spread: 0, lean: 0.35, dur: 160, stagger: 0, ease: "OutCubic" },
     slam:    { scale: 2.6, x: 0, y: 0, rot: 0, spread: 0, dur: 170, stagger: 16, ease: "OutQuad" },
     cascade: { scale: 1.35, x: 0, y: -0.75, rot: 0, spread: 0, dur: 440, stagger: 34, ease: "OutBack" },
     scatter: { scale: 0.5, x: 0, y: 0, rot: 55, spread: 1.4, dur: 560, stagger: 10, ease: "OutExpo" },

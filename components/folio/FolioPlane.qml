@@ -10,7 +10,7 @@ Item {
     property real pivotX: 0.5
     property real pivotY: 0.5
     // Kept apart from the view, which is what changes on every frame.
-    readonly property var stand: Folio.chain([plane.place, Folio.moved(-plane.width * plane.pivotX, -plane.height * plane.pivotY, 0)])
+    readonly property var stand: Folio.times(plane.place, Folio.moved(-plane.width * plane.pivotX, -plane.height * plane.pivotY, 0))
     transform: Matrix4x4 {
         // The view times the stand, written out because it runs for every plane
         // on every frame. The plane is flat, so its own depth is left alone:

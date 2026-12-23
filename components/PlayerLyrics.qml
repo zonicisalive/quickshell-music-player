@@ -6,6 +6,7 @@ import Qt5Compat.GraphicalEffects as GE
 import "../common"
 import "../services"
 import "lyricsProfiles.js" as LyricsProfiles
+import "lyricsWords.js" as LyricsWords
 
 Item {
     id: root
@@ -82,7 +83,18 @@ Item {
     // Upcoming words on the line being sung. Glow-heavy profiles need these far
     // brighter than the resting lines, or the halo drowns them.
     readonly property real activeRestAlpha: root.style.activeRestAlpha ?? -1
-    readonly property color singingColor: root.styleColor(root.style.singing?.color ?? "#ffffff")
+    // White would vanish on a light card, where the ink is dark.
+    readonly property color singingColor: ColorUtils.isDark(root.sungColor) ? root.sungColor
+        : root.styleColor(root.style.singing?.color ?? "#ffffff")
+    // Words of the active line that are still to be sung.
+    readonly property color waitingColor: Qt.rgba(root.restColor.r, root.restColor.g, root.restColor.b,
+        root.activeRestAlpha >= 0 ? root.activeRestAlpha : 0.55)
+    // Lines fade with their distance from the one being sung; what is coming is
+    // worth more than what has been.
+    function lineOpacity(distance: int, past: bool): real {
+        const steps = past ? [1, 0.34, 0.24, 0.18, 0.14] : [1, 0.42, 0.34, 0.26, 0.18];
+        return steps[Math.min(distance, 4)];
+    }
     readonly property var glowStyle: root.style.glow ?? null
     readonly property color glowColor: root.styleColor(root.glowStyle?.color ?? "theme")
     readonly property bool outlineEcho: root.style.echo === "outline"
@@ -113,57 +125,30 @@ Item {
         return Qt.rgba(c.r, c.g, c.b, root.lineGlowStyle?.strength ?? 0.6);
     }
     readonly property var stageStyle: root.style.stage ?? null
-    // Script faces ship a single weight; asking for Bold makes Qt fake it, which
-    // smears calligraphy. Only the theme font gets the active/rest weight swing.
-    // The word being sung right now: exact from syllable timings when the lyrics
-    // carry them, otherwise estimated from how far through the line we are.
+    // One word a line, the one leaned on longest: a new one for every word sung
+    // flickered behind the text too fast to be read or ignored.
     readonly property string stageWord: {
         if (!root.stageStyle)
             return "";
-        const lines = LyricsService.lyricsLines;
-        const index = LyricsService.activeIndex;
-        if (index < 0 || index >= lines.length)
-            return "";
-        const line = lines[index];
-        const pos = LyricsService.currentPosition;
-        let word = "";
-        if (line.words && line.words.length > 0) {
-            let current = null;
-            const groups = [];
-            for (let i = 0; i < line.words.length; i++) {
-                const syllable = line.words[i];
-                if (!current)
-                    current = { t: syllable.t, text: "" };
-                current.text += syllable.text ?? "";
-                if (syllable.sp) {
-                    groups.push(current);
-                    current = null;
-                }
+        let best = "";
+        let bestScore = -1;
+        for (const word of LyricsWords.wordsFor(LyricsService.lyricsLines, LyricsService.activeIndex)) {
+            const plain = word.text.replace(/[.,!?;:"“”()\[\]]/g, "").trim();
+            const score = plain.length < 3 ? 0 : word.d * 2 + plain.length * 0.04;
+            if (plain !== "" && score > bestScore) {
+                bestScore = score;
+                best = plain;
             }
-            if (current)
-                groups.push(current);
-            word = groups.length > 0 ? groups[0].text : "";
-            for (let i = 0; i < groups.length; i++) {
-                if (groups[i].t <= pos)
-                    word = groups[i].text;
-                else
-                    break;
-            }
-        } else {
-            const parts = (line.text ?? "").split(/\s+/).filter(part => part.length > 0);
-            if (parts.length === 0)
-                return "";
-            const next = index + 1 < lines.length ? lines[index + 1].time : line.time + 4;
-            const span = Math.max(0.5, next - line.time);
-            const at = Math.floor(((pos - line.time) / span) * parts.length);
-            word = parts[Math.max(0, Math.min(parts.length - 1, at))];
         }
-        return word.replace(/[.,!?;:"“”()\[\]]/g, "").trim();
+        return best;
     }
 
+    // Script faces ship a single weight; asking for Bold makes Qt fake it, which
+    // smears calligraphy.
     readonly property bool themeFont: (root.style.line?.font ?? "theme") === "theme"
     function lineWeightFor(active: bool): int {
-        return root.themeFont ? (active ? Font.Bold : Font.DemiBold) : root.lineWeight;
+        // One weight for all: a line that turned bold would push its words aside.
+        return root.themeFont ? Font.Bold : root.lineWeight;
     }
     property int falloff: 5
     property bool showPlaceholder: true
@@ -372,9 +357,15 @@ Item {
             interval: 2000
             repeat: false
             onTriggered: {
+                viewport.gliding = true;
                 viewport.isUserScrolling = false;
+                glideDone.restart();
             }
         }
+        // The sheet moves as one after a scroll by hand; from line to line each
+        // row moves by itself, see carry.
+        property bool gliding: false
+        Timer { id: glideDone; interval: 420; onTriggered: viewport.gliding = false }
 
         function handleUserScroll(deltaY: real): void {
             if (!root.hasLyrics)
@@ -400,6 +391,7 @@ Item {
             visible: !!root.stageStyle && shownWord.length > 0
 
             property string shownWord: ""
+            property int turn: 0
             readonly property var giantStyle: root.stageStyle?.giant ?? null
             readonly property var accentStyle: root.stageStyle?.accent ?? null
 
@@ -407,6 +399,8 @@ Item {
             Connections {
                 target: root
                 function onStageWordChanged(): void {
+                    if (root.stageWord !== "")
+                        stage.turn++;
                     if (!Appearance.animationsEnabled) {
                         stage.shownWord = root.stageWord;
                         return;
@@ -424,16 +418,29 @@ Item {
                 }
             }
 
-            Item {
-                id: stageWords
-                anchors.fill: parent
-
-                StyledText {
-                    visible: !!stage.giantStyle
+            // The giant word: the old one sinks away as the new one comes up, and
+            // whichever is up creeps closer while its line is sung.
+            Repeater {
+                model: stage.giantStyle ? 2 : 0
+                delegate: StyledText {
+                    id: giant
+                    required property int index
+                    readonly property bool up: stage.turn % 2 === giant.index
+                    property string word: ""
+                    function take(): void {
+                        if (giant.up && root.stageWord !== "")
+                            giant.word = root.stageWord;
+                    }
+                    onUpChanged: {
+                        giant.take();
+                        if (giant.up)
+                            creep.restart();
+                    }
+                    Component.onCompleted: giant.take()
                     anchors.centerIn: parent
                     width: parent.width - 16
                     horizontalAlignment: Text.AlignHCenter
-                    text: stage.shownWord
+                    text: giant.word
                     renderType: Text.QtRendering
                     font.family: root.styleFont(stage.giantStyle?.font ?? "serif")
                     font.weight: stage.giantStyle?.weight ?? 800
@@ -442,8 +449,24 @@ Item {
                     font.pixelSize: Math.round(parent.height * 0.6)
                     minimumPixelSize: 24
                     color: root.styleColor(stage.giantStyle?.color ?? "theme")
-                    opacity: stage.giantStyle?.opacity ?? 0.1
+                    opacity: giant.up && root.stageWord !== "" ? (stage.giantStyle?.opacity ?? 0.1) : 0
+                    Behavior on opacity {
+                        enabled: Appearance.animationsEnabled
+                        NumberAnimation { duration: 520; easing.type: Easing.InOutQuad }
+                    }
+                    NumberAnimation on scale {
+                        id: creep
+                        running: false
+                        from: 0.94; to: 1.03
+                        duration: 4200
+                        easing.type: Easing.OutQuad
+                    }
                 }
+            }
+
+            Item {
+                id: stageWords
+                anchors.fill: parent
 
                 StyledText {
                     visible: !!stage.accentStyle
@@ -504,8 +527,30 @@ Item {
 
             y: viewport.isUserScrolling ? viewport.manualScrollY : lyricColumn.syncedTargetY
 
+            // On to the next line: the sheet jumps, every row near by is held where
+            // it was, and they let go one after another, the front ones first, so
+            // the rows follow each other up on a spring and never run together.
+            property real _lastY: 0
+            property int _lastIndex: -1
+            onSyncedTargetYChanged: {
+                const by = lyricColumn._lastY - lyricColumn.syncedTargetY;
+                const moved = root.activeIndex !== lyricColumn._lastIndex && lyricColumn._lastIndex >= 0;
+                lyricColumn._lastY = lyricColumn.syncedTargetY;
+                lyricColumn._lastIndex = root.activeIndex;
+                if (!moved || !root.visible || !Appearance.animationsEnabled || viewport.isUserScrolling
+                        || viewport.gliding || Math.abs(by) > viewport.height)
+                    return;
+                const reach = 8;
+                const first = Math.max(0, root.activeIndex - reach);
+                const last = Math.min(lyricRepeater.count - 1, root.activeIndex + reach);
+                for (let i = first; i <= last; i++) {
+                    const row = by > 0 ? i - root.activeIndex + 1 : root.activeIndex + 1 - i;
+                    lyricRepeater.itemAt(i)?.carry(by, Math.max(0, Math.min(6, row)) * 38);
+                }
+            }
+
             Behavior on y {
-                enabled: Appearance.animationsEnabled
+                enabled: Appearance.animationsEnabled && (viewport.isUserScrolling || viewport.gliding)
                 NumberAnimation {
                     duration: 380
                     easing.type: Easing.OutCubic
@@ -514,12 +559,30 @@ Item {
 
             Repeater {
                 id: lyricRepeater
-                model: LyricsService.lyricsLines
+                // Not built while a stage has the lyrics.
+                model: viewport.visible || !root.kinetic ? LyricsService.lyricsLines : []
 
                 delegate: Item {
                     id: lyricLineItem
                     required property int index
                     required property var modelData
+
+                    property real carried: 0
+                    transform: Translate { y: lyricLineItem.carried }
+                    function carry(by: real, wait: int): void {
+                        letGo.stop();
+                        lyricLineItem.carried += by;
+                        letGoWait.duration = wait;
+                        letGo.start();
+                    }
+                    SequentialAnimation {
+                        id: letGo
+                        PauseAnimation { id: letGoWait }
+                        NumberAnimation {
+                            target: lyricLineItem; property: "carried"; to: 0
+                            duration: 560; easing.type: Easing.OutBack; easing.overshoot: 0.7
+                        }
+                    }
 
                     readonly property int distance: Math.abs(index - root.activeIndex)
                     readonly property bool isActive: index === root.activeIndex
@@ -678,9 +741,8 @@ Item {
                     Behavior on scale {
                         enabled: Appearance.animationsEnabled
                         NumberAnimation {
-                            duration: 220
-                            easing.type: Easing.OutBack
-                            easing.overshoot: 1.15
+                            duration: 420
+                            easing.type: Easing.OutCubic
                         }
                     }
 
@@ -690,6 +752,7 @@ Item {
                         width: parent.width
                         spacing: 2
                         visible: !lyricLineItem.wordMode
+                        opacity: lyricLineItem.silent ? 0 : 1
                         // Whole-line halo, drawn on the composed line so no inner clip
                         // can cut it into a box. Only the active line pays for it.
                         layer.enabled: lyricLineItem.isActive && !!root.lineGlowStyle && Appearance.effectsEnabled
@@ -717,6 +780,12 @@ Item {
                                 readonly property real subProgress: lyricLineItem.isActive
                                     ? Math.max(0.0, Math.min(1.0, (lyricLineItem.lineProgress - subStart) / Math.max(0.001, subEnd - subStart)))
                                     : (lyricLineItem.isPast ? 1.0 : 0.0)
+
+                                // The sweep starts before the first letter and ends past the last.
+                                readonly property real edge: subLineItem.subProgress * 1.12 - 0.05
+                                // Stops that meet at the end would leave a finished line half lit.
+                                readonly property color tail: ColorUtils.mix(root.sungColor, root.waitingColor,
+                                    Math.max(0, Math.min(1, (subLineItem.subProgress - 0.88) / 0.1)))
 
                                 // Everything in here is centred on the text, so a
                                 // side alignment shrinks to it and moves over.
@@ -773,13 +842,12 @@ Item {
                                     font.letterSpacing: root.lineLetterSpacing
                                     font.pixelSize: lyricLineItem.autoFontSize
                                     font.weight: root.lineWeightFor(false)
-                                    color: lyricLineItem.isPast ? root.sungColor : root.restColor
+                                    color: root.sungColor
 
                                     opacity: {
                                         if (lyricLineItem.isActive)
                                             return 0.0;
-                                        // Keep all lines in the song visible and readable with smooth resting opacity
-                                        return Math.max(0.30, 0.48 - Math.min(lyricLineItem.distance, 4) * 0.04);
+                                        return root.lineOpacity(lyricLineItem.distance, lyricLineItem.isPast);
                                     }
 
                                     Behavior on opacity {
@@ -822,26 +890,61 @@ Item {
                                             orientation: Gradient.Horizontal
                                             GradientStop {
                                                 position: 0.0
-                                                color: subLineItem.subProgress > 0.01 ? root.sungColor : Qt.rgba(root.restColor.r, root.restColor.g, root.restColor.b, root.activeRestAlpha >= 0 ? root.activeRestAlpha : 0.25)
+                                                color: subLineItem.subProgress > 0.01 ? root.sungColor : root.waitingColor
                                             }
                                             GradientStop {
-                                                position: Math.max(0.0, Math.min(1.0, subLineItem.subProgress - 0.06))
+                                                position: Math.max(0.0, Math.min(1.0, subLineItem.edge - 0.06))
                                                 color: root.sungColor
                                             }
                                             GradientStop {
-                                                position: Math.max(0.0, Math.min(1.0, subLineItem.subProgress))
-                                                color: subLineItem.subProgress > 0.001 ? "#FFFFFF" : Qt.rgba(root.restColor.r, root.restColor.g, root.restColor.b, root.activeRestAlpha >= 0 ? root.activeRestAlpha : 0.25)
+                                                position: Math.max(0.0, Math.min(1.0, subLineItem.edge))
+                                                color: subLineItem.subProgress > 0.001 ? root.singingColor : root.waitingColor
                                             }
                                             GradientStop {
-                                                position: Math.max(0.0, Math.min(1.0, subLineItem.subProgress + 0.05))
-                                                color: Qt.rgba(root.restColor.r, root.restColor.g, root.restColor.b, root.activeRestAlpha >= 0 ? root.activeRestAlpha : 0.25)
+                                                position: Math.max(0.0, Math.min(1.0, subLineItem.edge + 0.05))
+                                                color: subLineItem.tail
                                             }
                                             GradientStop {
                                                 position: 1.0
-                                                color: Qt.rgba(root.restColor.r, root.restColor.g, root.restColor.b, root.activeRestAlpha >= 0 ? root.activeRestAlpha : 0.25)
+                                                color: subLineItem.tail
                                             }
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    // A break in the singing: three dots that fill up until it is over.
+                    readonly property bool silent: (modelData.text ?? "").trim() === ""
+                    Loader {
+                        active: lyricLineItem.silent
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: root.textAlignment === Text.AlignHCenter ? (parent.width - width) / 2
+                            : root.textAlignment === Text.AlignRight ? parent.width - width : 0
+                        opacity: lyricLineItem.isActive ? 1 : 0.16
+                        Behavior on opacity {
+                            enabled: Appearance.animationsEnabled
+                            NumberAnimation { duration: 300; easing.type: Easing.OutCubic }
+                        }
+                        sourceComponent: Row {
+                            id: dots
+                            readonly property real size: Math.round(lyricLineItem.autoFontSize * 0.34)
+                            readonly property real through: !lyricLineItem.isActive ? 0
+                                : Math.max(0, Math.min(1, (LyricsService.currentPosition - lyricLineItem.lineStart)
+                                    / Math.max(0.5, lyricLineItem.rawGap - 0.4)))
+                            spacing: dots.size * 0.8
+                            Repeater {
+                                model: 3
+                                delegate: Rectangle {
+                                    required property int index
+                                    readonly property real full: Math.max(0, Math.min(1, dots.through * 3 - index))
+                                    width: dots.size
+                                    height: width
+                                    radius: width / 2
+                                    color: root.sungColor
+                                    opacity: 0.35 + 0.65 * full
+                                    scale: 0.8 + 0.2 * full
                                 }
                             }
                         }
@@ -934,23 +1037,29 @@ Item {
 
                                             // Kept small: syllables sit inside words, and a bigger lift
                                             // reads as superscript ("ig" + raised "no" + "ring").
+                                            // Words sit a hair low until they are sung and stay up after;
+                                            // the ones the singer holds swell and glow as well.
+                                            readonly property bool held: {
+                                                const last = modelData[modelData.length - 1];
+                                                return last.t + (last.d ?? 0) - modelData[0].t >= 0.7;
+                                            }
                                             transformOrigin: Item.Bottom
-                                            scale: singing ? 1.04 : 1.0
-                                            y: singing ? -1 : 0
+                                            scale: singing && held ? 1.05 : 1.0
+                                            transform: Translate {
+                                                y: syllable.progress > 0 || !lyricLineItem.isActive ? 0 : lyricLineItem.autoFontSize * 0.07
+                                                Behavior on y {
+                                                    enabled: Appearance.animationsEnabled
+                                                    NumberAnimation { duration: 380; easing.type: Easing.OutCubic }
+                                                }
+                                            }
 
                                             Behavior on scale {
                                                 enabled: Appearance.animationsEnabled
                                                 NumberAnimation {
-                                                    duration: 260
-                                                    easing.type: Easing.OutBack
-                                                    easing.overshoot: 2.4
+                                                    duration: 420
+                                                    easing.type: Easing.OutCubic
                                                 }
                                             }
-                                            Behavior on y {
-                                                enabled: Appearance.animationsEnabled
-                                                NumberAnimation { duration: 260; easing.type: Easing.OutBack; easing.overshoot: 2.0 }
-                                            }
-
                                             StyledText {
                                                 anchors.fill: syllableBase
                                                 text: syllable.wordText
@@ -963,11 +1072,11 @@ Item {
                                                 font.pixelSize: lyricLineItem.autoFontSize
                                                 font.weight: root.lineWeightFor(true)
                                                 color: root.glowColor
-                                                opacity: (syllable.singing && root.glowStyle) ? (root.glowStyle.strength ?? 0.55) : 0.0
+                                                opacity: (syllable.singing && syllable.held && root.glowStyle) ? (root.glowStyle.strength ?? 0.55) : 0.0
                                                 visible: opacity > 0.01 && Appearance.effectsEnabled
                                                 Behavior on opacity {
                                                     enabled: Appearance.animationsEnabled
-                                                    NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+                                                    NumberAnimation { duration: 360; easing.type: Easing.OutCubic }
                                                 }
                                                 layer.enabled: visible
                                                 layer.effect: GE.Glow {
@@ -1016,24 +1125,36 @@ Item {
                                                 renderType: Text.QtRendering
                                                 font.pixelSize: lyricLineItem.autoFontSize
                                                 font.weight: root.lineWeightFor(lyricLineItem.isActive)
-                                                color: lyricLineItem.isPast
-                                                    ? root.sungColor
-                                                    : Qt.rgba(root.restColor.r, root.restColor.g, root.restColor.b,
-                                                        (lyricLineItem.isActive && root.activeRestAlpha >= 0) ? root.activeRestAlpha : root.restAlpha)
-                                                // Sung lines recede by distance like the plain path,
-                                                // so only the active line reads at full strength.
-                                                opacity: lyricLineItem.isActive
-                                                    ? 1.0
-                                                    : Math.max(0.30, 0.48 - Math.min(lyricLineItem.distance, 4) * 0.04)
+                                                color: lyricLineItem.isActive ? root.waitingColor : root.sungColor
+                                                opacity: root.lineOpacity(lyricLineItem.distance, lyricLineItem.isPast)
+                                                Behavior on opacity {
+                                                    enabled: Appearance.animationsEnabled
+                                                    NumberAnimation { duration: 320; easing.type: Easing.OutCubic }
+                                                }
                                             }
 
                                             // The sung part, revealed left to right within the syllable itself.
+                                            // While it is being sung its edge is soft; after, it is plain text.
                                             Item {
-                                                width: Math.round(syllable.width * syllable.progress)
+                                                width: syllable.width
                                                 height: syllable.height
-                                                clip: true
-                                                visible: syllable.progress > 0.001
-                                                opacity: syllableBase.opacity
+                                                visible: lyricLineItem.isActive && syllable.progress > 0.001
+                                                layer.enabled: syllable.singing
+                                                layer.effect: GE.OpacityMask {
+                                                    maskSource: Rectangle {
+                                                        id: sweep
+                                                        width: syllable.width
+                                                        height: syllable.height
+                                                        // At least half an em soft, starting before the word and ending past it.
+                                                        readonly property real soft: Math.min(1, lyricLineItem.autoFontSize * 0.7 / Math.max(1, width))
+                                                        readonly property real edge: syllable.progress * (1 + soft)
+                                                        gradient: Gradient {
+                                                            orientation: Gradient.Horizontal
+                                                            GradientStop { position: Math.max(0, Math.min(1, sweep.edge - sweep.soft)); color: Qt.rgba(1, 1, 1, Math.min(1, sweep.edge / sweep.soft)) }
+                                                            GradientStop { position: Math.min(1, sweep.edge); color: Qt.rgba(1, 1, 1, Math.max(0, (sweep.edge - 1) / sweep.soft)) }
+                                                        }
+                                                    }
+                                                }
 
                                                 StyledText {
                                                     width: syllable.width

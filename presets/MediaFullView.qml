@@ -232,8 +232,13 @@ Scope {
                     } else if (event.key === Qt.Key_0) {
                         GlobalStates.mediaFullViewTextScale = 1.0;
                         event.accepted = true;
+                    } else if (event.key === Qt.Key_M && volume.visible) {
+                        volume.toggleMute();
+                        event.accepted = true;
                     }
                 }
+                Keys.onUpPressed: { fullViewRoot.wake(); volume.nudge(0.05); }
+                Keys.onDownPressed: { fullViewRoot.wake(); volume.nudge(-0.05); }
                 Keys.onSpacePressed: {
                     fullViewRoot.wake();
                     playerBase.togglePlaying();
@@ -689,6 +694,14 @@ Scope {
                             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                             spacing: 4
 
+                            PlayerVolume {
+                                id: volume
+                                size: 44
+                                iconSize: 23
+                                reach: 120
+                                ink: fullViewRoot.ink
+                                fill: fullViewRoot.barAccent
+                            }
                             PlayerIconButton {
                                 size: 44
                                 visible: fullViewRoot.lyricsShown && fullViewRoot.wide
@@ -746,7 +759,7 @@ Scope {
                     }
                     property bool fresh: true
                     Timer { running: true; interval: 7000; onTriggered: hints.fresh = false }
-                    text: Translation.tr("Space play · ← → seek · Shift + ← → track · + − text · Esc close")
+                    text: Translation.tr("Space play · ← → seek · Shift + ← → track · ↑ ↓ volume · + − text · Esc close")
                     font.pixelSize: Appearance.font.pixelSize.smaller
                     color: fullViewRoot.inkMuted
                     visible: opacity > 0

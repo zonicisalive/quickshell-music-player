@@ -8,11 +8,11 @@ An animated MPRIS music player for Quickshell with synced lyrics set as moving t
 
 ## What it does
 
-**Lyrics that keep time.** Lyrics are fetched from three sources at once: AMLL (word-by-word timing, matched by Spotify track ID), LRCLIB and NetEase. The best answer wins. When LRCLIB holds several uploads of a song with different timings, the timing most of them agree on is used. Click any line to seek to it.
+**Lyrics that keep time.** Lyrics are fetched from four sources at once: AMLL (word-by-word timing, matched by Spotify track ID), [lrcmux](https://lrcmux.dev) (Deezer, KuGou and YouTube Music, mostly word by word), LRCLIB and NetEase. The best answer wins. When LRCLIB holds several uploads of a song with different timings, the timing most of them agree on is used. Click any line to seek to it.
 
-**Timing that fixes itself.** Many lyrics are the right words slightly early or late. The player listens to the song as it plays, works out how far off the lyrics are, and moves them to where they are sung. It takes up to a minute or so of singing, and nothing it hears is kept or sent anywhere.
+**Timing that fixes itself.** Many lyrics are the right words slightly early or late. The player listens to the song as it plays, works out how far off the lyrics are, and moves them to where they are sung. It takes up to a minute or so of singing, or about 20 seconds with the optional speech model, and the next time it starts from what it found. Nothing it hears is kept or sent anywhere.
 
-**Folio.** Each part of a song gets a scene to suit how fast it is sung: words climbing stairs, standing on a horizon, printed, stamped, thrown or folding away. There are 35 scenes, and seven are made for fast rap, where the whole line is there early and stays readable. A chorus turns the page from paper to ink, and words act out how they are sung.
+**Folio.** Each part of a song gets a scene to suit how fast it is sung: words climbing stairs, standing on a horizon, printed, stamped, thrown or folding away. There are 100 scenes: 39 are in 3D, 22 of them small stories that build themselves as the line is sung (a train, a crane, a town that grows, doors you fly through), 14 move letter by letter, 12 bend the ink like glass or water, and seven are made for fast rap, where the whole line is there early and stays readable. A chorus turns the page from paper to ink, and words act out how they are sung.
 
 **Reel.** Lyrics play like a lyric edit, in 27 looks that rotate through each song: letters slammed down, scattered in, typed on or decoded, with a highlight that sweeps through each word at the speed it is sung.
 
@@ -53,6 +53,7 @@ An animated MPRIS music player for Quickshell with synced lyrics set as moving t
 - Material Symbols font, for the icons
 - `cava` (optional, for the beat reaction)
 - `python-numpy` and PipeWire's `pw-record` (optional, for lyrics that correct their own timing)
+- A speech model on the graphics card (optional, finds the timing sooner): `python3 scripts/lyrics/letters.py install` downloads about 150 MB to `~/.local/share/qs-music-player-voice`. It needs [uv](https://docs.astral.sh/uv/), `curl` and a card with Vulkan
 
 The display fonts the lyric themes use are bundled in `assets/fonts/lyrics/`, each with its licence file (SIL Open Font License, or Apache 2.0 for Permanent Marker).
 
@@ -115,13 +116,14 @@ Settings live in `common/Config.qml`, under `media`:
 | `folioCamera` | `"off"`, `"subtle"`, `"normal"`, `"strong"` | How much the page moves |
 | `folioBeats` | `"off"`, `"light"`, `"strong"` | How hard Folio reacts to the beat |
 | `folioFollow`, `folioJoins`, `folioInterludes`, `folioActing`, `folioAccent`, `folioGrain`, `folioBlur` | `true`, `false` | Parts of Folio to switch off; `common/Config.qml` says what each does |
+| `folioLight` | `"auto"`, `"on"`, `"off"` | Performance mode for slow computers: 30 steps a second, no motion blur and less trimming. `"auto"` turns it on once the page is seen not to keep up |
 | `reelCamera` | `"off"`, `"subtle"`, `"normal"`, `"strong"` | How much the Reel camera pushes and punches |
 | `reelBeats` | `"off"`, `"light"`, `"strong"` | How hard Reel reacts to the beat |
 | `reelTransitions` | `"look"`, `"mixed"` | Each look's own transitions, or a different entrance and exit every line |
 | `reelLookChange` | a number of lines, or `0` | How long a look lasts; `0` changes it only at pauses between sections |
 | `reelDisabledLooks` | list of look ids | Looks left out of the rotation, for example `["follow", "comic"]` |
 
-Folio scene ids are in `components/folio/folio.js`. Reel look ids, and everything else a look is made of, are in `components/lyricsProfiles.js`. The file documents every field, so a new theme or Reel look only needs an entry there.
+Folio scene ids are in `components/folio/folio.js` and `components/folio/kit.js`. The scenes in `kit.js` are recipes of a line or two, and the 3D stories in `components/folio/stage.js` are two short functions each, so a new one needs no new QML. Between two 3D scenes one camera goes from the first to the second; the ways it can take are in `components/folio/cross.js`. Only the scene on screen is loaded, and the next one is built about a second before it is needed. Reel look ids, and everything else a look is made of, are in `components/lyricsProfiles.js`. The file documents every field, so a new theme or Reel look only needs an entry there.
 
 Colours, rounding, type sizes and animation speed are set in `common/Appearance.qml`:
 
@@ -147,7 +149,7 @@ quickshell-music-player/
 │   ├── LyricsService.qml      Lyrics lookup and timing
 │   └── MprisController.qml    Active player and stream volume
 ├── scripts/lyrics/
-│   ├── lyrics.py              AMLL, LRCLIB and NetEase fetcher
+│   ├── lyrics.py              AMLL, lrcmux, LRCLIB and NetEase fetcher
 │   └── sync.py, voices.py     Hears how early or late the lyrics are
 ├── common/                    Theme tokens, shared widgets, settings, cava
 └── assets/                    Preview video and lyric fonts

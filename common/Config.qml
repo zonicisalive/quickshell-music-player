@@ -49,7 +49,10 @@ Singleton {
             folioAccent: true,
             // paper grain and motion blur
             folioGrain: true,
-            folioBlur: true
+            folioBlur: true,
+            // Performance mode, for slow computers: 30 steps a second, no blur, less
+            // trimming. "auto" (once it is seen not to keep up) | "on" | "off"
+            folioLight: "auto"
         },
         // The standalone runs cava in mono, lowest bands first.
         appearance: {

@@ -53,14 +53,87 @@ Singleton {
     // see scripts/lyrics/sync.py. `currentPosition` is the place in the lyrics,
     // the player's own position less this.
     readonly property bool autoSync: Config.options?.media?.lyricsAutoSync ?? true
-    property real heardShift: 0
-    property real shift: root.autoSync ? root.heardShift : 0
-    Behavior on shift {
-        enabled: root._shiftSong === root._publishedTrackKey
-        NumberAnimation { duration: 700; easing.type: Easing.InOutSine }
+    // Lyrics can run away from a song, so it is told along the song:
+    // [[seconds in the lyrics, shift]...], straight from point to point.
+    property var shiftPoints: []
+    property real shift: 0
+    property real _shiftedAt: 0
+    // Other versions' times for the same lines, for sync.py to choose from.
+    property var _timings: []
+
+    function shiftAt(seconds: real): real {
+        const points = root.autoSync ? root.shiftPoints : [];
+        if (points.length === 0)
+            return 0;
+        for (let i = 1; i < points.length; i++) {
+            const [a, before] = points[i - 1], [b, after] = points[i];
+            if (seconds < b)
+                return before + (after - before) * Math.max(0, seconds - a) / Math.max(0.001, b - a);
+        }
+        return points[points.length - 1][1];
     }
-    // The song it was heard for.
-    property string _shiftSong: ""
+    // Brings `shift` to where it should be: at once if nobody was watching, else
+    // no faster than the song goes, so the lyrics wait or hurry but never jump.
+    function _followShift(player: real): void {
+        const wanted = root.shiftAt(player - root.shift);
+        const now = Date.now();
+        const since = now - root._shiftedAt;
+        root._shiftedAt = now;
+        const most = since > 400 ? 1000 : since / 1000 * 0.9;
+        root.shift += Math.max(-most, Math.min(most, wanted - root.shift));
+    }
+
+    // What was found is kept for the next time: a few bytes a song, the shift and
+    // how much it grows a second, by a short hash of the song and its lyrics.
+    readonly property int _mostKept: 2000
+    property var _kept: ({})
+    FileView {
+        id: keptFile
+        path: Quickshell.statePath("lyrics-timing.json")
+        blockLoading: true
+        printErrors: false
+        onLoaded: {
+            try {
+                root._kept = JSON.parse(keptFile.text()) ?? {};
+            } catch (e) {}
+        }
+    }
+    // Once a song: when it is over, or after a while without a correction.
+    Timer {
+        id: keepSoon
+        interval: 90000
+        onTriggered: root._write()
+    }
+    function _write(): void {
+        keepSoon.stop();
+        keptFile.setText(JSON.stringify(root._kept));
+    }
+    on_PublishedTrackKeyChanged: if (keepSoon.running) root._write()
+    Component.onDestruction: if (keepSoon.running) root._write()
+    function _songMark(): string {
+        const track = JSON.parse(root._publishedTrackKey);
+        const lines = root.lyricsLines;
+        return "s" + Qt.md5([track[2], track[3], track[5], lines.length, lines[lines.length - 1]?.time].join("|")).slice(0, 10);
+    }
+    function _keep(line: var): void {
+        const mark = root._songMark(), before = root._kept[mark];
+        // Near enough: not worth a write.
+        if (before && Math.abs(before[0] - line[0]) < 0.08 && Math.abs(before[1] - line[1]) < 0.0004)
+            return;
+        // The last one heard goes last, and the first are dropped.
+        delete root._kept[mark];
+        root._kept[mark] = line;
+        const marks = Object.keys(root._kept);
+        for (let i = 0; i < marks.length - root._mostKept; i++)
+            delete root._kept[marks[i]];
+        keepSoon.restart();
+    }
+    function _recall(): void {
+        const line = root._kept[root._songMark()];
+        root.shiftPoints = line ? [[0, line[0]], [1000, line[0] + 1000 * line[1]]] : [];
+        root._shiftedAt = 0;
+    }
+
     // It takes a minute or so of singing to tell, so a song that was begun is
     // heard on with while nothing shows its lyrics, a window being in front.
     readonly property bool _sameSong: root._publishedTrackKey !== "" && root._publishedTrackKey === root._snapshot().key
@@ -79,8 +152,8 @@ Singleton {
                     const heard = JSON.parse(line);
                     if (heard.song !== root._publishedTrackKey)
                         return;
-                    root._shiftSong = heard.song;
-                    root.heardShift = heard.shift;
+                    root.shiftPoints = heard.points;
+                    root._keep(heard.line);
                 } catch (e) {}
             }
         }
@@ -90,7 +163,9 @@ Singleton {
         const app = MprisController.isYtMusicActive ? "mpv" : (player?.desktopEntry || player?.identity || "");
         syncProc.write(JSON.stringify({
             song: root._publishedTrackKey, app: app,
-            lines: root.lyricsLines.map(line => ({ t: line.time, text: line.text, words: line.words ?? undefined }))
+            lines: root.lyricsLines.map(line => ({ t: line.time, text: line.text, words: line.words ?? undefined })),
+            timings: root._timings,
+            guess: root._kept[root._songMark()]
         }) + "\n");
         root._tellPosition();
     }
@@ -117,6 +192,7 @@ Singleton {
         if (typeof seconds !== "number" || isNaN(seconds))
             return;
         // Asked for by its place in the lyrics.
+        root.shift = root.shiftAt(seconds);
         const target = Math.max(0, seconds + root.shift);
         root.currentPosition = target - root.shift;
         root._reanchor(target);
@@ -165,8 +241,9 @@ Singleton {
         root.activeIndex = -1;
         root.slots = ["", "", "", "", "", "", ""];
         root._publishedTrackKey = "";
-        root._shiftSong = "";
-        root.heardShift = 0;
+        root.shiftPoints = [];
+        root._timings = [];
+        root.shift = 0;
         root._lastReported = -1;
         root._reanchor(0);
     }
@@ -336,7 +413,7 @@ Singleton {
         }
     }
 
-    function _publishSuccess(requestId: string, lines: var): void {
+    function _publishSuccess(requestId: string, lines: var, timings: var): void {
         Qt.callLater(() => {
             if (!root.wanted || requestId !== root._latestRequestId)
                 return;
@@ -349,6 +426,8 @@ Singleton {
             const reported = root.activePlayer?.position ?? 0;
             root._reanchor(reported);
             root._publishedTrackKey = root._latestTrackKey;
+            root._timings = timings;
+            root._recall();
             root.status = "ok";
             if (syncProc.running)
                 root._tellSong();
@@ -404,6 +483,7 @@ Singleton {
         running: root.active && (root.followers > 0 || (root.status === "ok" && root.lyricsLines.length > 0))
         onTriggered: {
             if (Date.now() < root._ignoreReportedUntil) {
+                root._followShift(root._estimatedPosition());
                 const pos = root._estimatedPosition() - root.shift;
                 root.currentPosition = pos;
                 let idx = -1;
@@ -421,6 +501,7 @@ Singleton {
             }
 
             root._readPosition();
+            root._followShift(root._estimatedPosition());
             const pos = root._estimatedPosition() - root.shift;
             root.currentPosition = pos;
             let idx = -1;
@@ -487,7 +568,7 @@ Singleton {
                     return;
                 }
 
-                root._publishSuccess(requestId, lines);
+                root._publishSuccess(requestId, lines, payload.timings ?? []);
             }
         }
 

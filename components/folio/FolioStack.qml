@@ -200,7 +200,7 @@ Item {
                 visible: near && opacity > 0.01
                 place: Folio.chain([Folio.moved(0, modelData.y, 0), Folio.turnedY(modelData.turned), Folio.moved(far, 0, 0)])
                 z: Math.round(close * 12)
-                property real rest: behind === 0 ? 1 : behind > 0 ? 0.42 : behind === -1 ? 0.28 : 0.1
+                property real rest: behind === 0 ? 1 : behind > 0 ? 0.42 : behind === -1 ? 0.28 : 0
                 Behavior on rest { enabled: Appearance.animationsEnabled; NumberAnimation { duration: 220 } }
                 opacity: !stack ? 0 : Math.min(1, (stack.span + 1 - Math.abs(behind)) / 4) * Math.max(0, Math.min(1, (0.45 - close) / 0.25))
                     * (behind === 0 ? rest : rest + (0.86 - rest) * stack.away)

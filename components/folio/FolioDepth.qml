@@ -74,10 +74,10 @@ FolioScene {
                 // Where it goes once it is passed: clear above the one after it.
                 readonly property real above: scene.height * 0.57 - (pieces.itemAt(index + 1)?.height ?? height) / 2 - height * scene.ease / 2
                 y: (d > 0 ? above + (scene.height * 0.62 - above) * Math.pow(0.12, d) - scene.height * 0.1 * Math.max(0, d - 1)
-                    : scene.height * (0.62 - d * 0.12)) - height / 2
+                    : scene.height * (0.62 - d * 0.4)) - height / 2
                 scale: d > 0 ? Math.pow(scene.ease, d) : 1 - d * 1.5
                 visible: d > -1 && d < 2
-                opacity: d > 0 ? Math.min(1, 1 - 0.5 * d) : Math.max(0, 1 + d * 1.2)
+                opacity: d > 1 ? Math.max(0, 0.5 - 2 * (d - 1)) : d > 0 ? Math.min(1, 1 - 0.5 * d) : Math.max(0, 1 + d * 2.4)
 
                 Repeater {
                     model: scene.words.slice(piece.modelData.first, piece.modelData.last + 1)

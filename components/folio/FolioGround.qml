@@ -19,7 +19,9 @@ Item {
 
     Rectangle { anchors.fill: parent; color: ground.paper }
 
-    Canvas {
+    // They are painted once a size and only shown in another strength as the page
+    // changes tone: painting them takes a slow computer long enough to be seen.
+    ShaderEffect {
         id: folds
         // Larger than the page, so it can shift without showing an edge.
         readonly property real spare: Math.max(ground.width, ground.height) * 0.05
@@ -70,10 +72,16 @@ Item {
         }
         opacity: 0.86 + 0.14 * ground.pulse
         scale: 1 + 0.03 * ground.pulse
-        Connections {
-            target: ground
-            function onDarkChanged(): void { folds.requestPaint(); }
-        }
+        property var source: sheet
+        property real shade: ground.dark ? 0.384 : 0.34
+        property real shine: ground.dark ? 0.132 : 0.442
+        fragmentShader: "folds.qsb"
+    }
+    Canvas {
+        id: sheet
+        width: folds.width
+        height: folds.height
+        opacity: 0
         onWidthChanged: requestPaint()
         onHeightChanged: requestPaint()
 
@@ -94,8 +102,8 @@ Item {
                 // Clear in the middle, deepest along the foot of the page.
                 const edge = Math.max(0, Math.min(1, Math.hypot(mx * 1.1, my * (my > 0 ? 1.5 : 1.1)) * 2.1 - 0.5));
                 const tone = Folio.noise(seed, 9) - 0.42;
-                const alpha = edge * Math.abs(tone) * (ground.dark ? 0.24 : 0.34);
-                ctx.fillStyle = tone > 0 ? Qt.rgba(0, 0, 0, alpha * (ground.dark ? 1.6 : 1)) : Qt.rgba(1, 1, 1, alpha * (ground.dark ? 0.55 : 1.3));
+                const much = edge * Math.abs(tone);
+                ctx.fillStyle = tone > 0 ? Qt.rgba(much, 0, 0, 1) : Qt.rgba(0, much, 0, 1);
                 ctx.beginPath();
                 ctx.moveTo(a.x, a.y);
                 ctx.lineTo(b.x, b.y);

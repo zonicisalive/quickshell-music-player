@@ -86,6 +86,8 @@ FolioScene {
                         opacity: Math.min(1, (1 - high) * 4) * (1 - gone * gone)
                         transform: Matrix4x4 {
                             matrix: {
+                                if (!scene)
+                                    return Qt.matrix4x4();
                                 const S = letter.size, k = letter.squash;
                                 const sx = 1 + 0.16 * k, sy = 1 - 0.24 * k;
                                 const fall = letter.gone * letter.gone;

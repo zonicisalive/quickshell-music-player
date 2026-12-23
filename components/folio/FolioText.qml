@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 
 // A word in one of Folio's faces. Curve rendering keeps the outlines clean at
@@ -25,24 +27,33 @@ Text {
     textFormat: Text.PlainText
     readonly property color paint: text.sungWord?.key ? text.page.accentFor(text.tone) : text.tone
     // A whispered word stays a little lighter than the rest.
-    color: actor.soft > 0 ? Qt.alpha(text.paint, text.paint.a * (0.15 + 0.85 * actor.veil) * (1 - 0.25 * actor.soft)) : text.paint
+    color: actor && actor.soft > 0 ? Qt.alpha(text.paint, text.paint.a * (0.15 + 0.85 * actor.veil) * (1 - 0.25 * actor.soft)) : text.paint
 
-    FolioActor {
-        id: actor
-        page: text.page
-        sungWord: text.sungWord
+    // Made as the word is reached; before that there is nothing to act.
+    property var actor: null
+    readonly property bool reached: text.sungWord !== null && (text.page?.pos ?? 0) + 0.03 >= text.sungWord.t
+    onReachedChanged: text.cast()
+    Component.onCompleted: text.cast()
+    function cast(): void {
+        if (text.reached && !text.actor)
+            text.actor = actorComponent.createObject(text, { page: text.page, sungWord: text.sungWord });
     }
+    onSungWordChanged: if (text.actor) text.actor.sungWord = text.sungWord
+    Component { id: actorComponent; FolioActor {} }
 
     transform: acting
     Matrix4x4 {
         id: acting
         matrix: {
+            const actor = text.actor;
+            if (!actor)
+                return Qt.matrix4x4();
             const wide = actor.wide, hit = actor.hit * actor.force, snap = actor.snap * (text.sungWord?.hold ?? 0);
             if (wide === 1 && hit === 0 && snap === 0 && actor.shake === 0 && actor.veil === 1 && actor.waver === 0)
                 return Qt.matrix4x4();
             const calm = 1 - 0.07 * actor.soft * (1 - actor.veil);
             // A shout grows sideways only into the gaps beside it.
-            const grow = Math.min(0.32 * hit, 0.24 * text.size / Math.max(1, text.width));
+            const grow = Math.min(0.32 * hit, 0.16 * text.size / Math.max(1, text.width));
             const sx = wide * calm * (1 + grow) * (1 + 0.05 * snap);
             const sy = calm * (1 + Math.min(0.32 * hit, grow + 0.12)) * (1 - 0.13 * snap + actor.waver);
             const roll = actor.tremble * 0.05;

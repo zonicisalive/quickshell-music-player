@@ -266,3 +266,49 @@ def place(lines, levels, known, model):
     own = fit(script, x, known, near)[0]
     both = np.interp(near, LAGS, rough) + 0.5 * (own - own.mean()) / (own.std() + 1e-9)
     return float(near[int(both.argmax())]), True, float(rough[top]), float(lead), rough
+
+
+def choose(readings, levels, known, model, lags=LAGS, handicap=None, exact=True):
+    """The same lines timed in several ways, some of which run away from the song:
+    which of them, and how far off, has the words where they are heard.
+
+    (reading, shift, height, lead) or None. Height and lead are as in place(),
+    over all readings; one that puts the words in the same place is no rival."""
+    base, reach = readings[0], max(abs(lags[0]), abs(lags[-1]))
+    sung = [k for k, line in enumerate(base) if re.search(r"\w", line.get("text") or "")]
+    heard = np.concatenate([[0], np.cumsum(known)])
+    use = []
+    for n, k in enumerate(sung):
+        # Heard whole, however the reading, give or take half a second at the
+        # ends: what is missing counts for nothing.
+        begins = [reading[k]["t"] for reading in readings]
+        ends = [min(reading[sung[n + 1]]["t"] if n + 1 < len(sung) else 1e9, reading[k]["t"] + 4) for reading in readings]
+        a, b = max(0, int((min(begins) - 0.5) * FPS)), int((max(ends) + 0.5) * FPS)
+        if b < len(known) and heard[b] - heard[a] > 0.95 * (b - a):
+            use.append(k)
+    if len(use) < 5:
+        return None
+    scripts = [Script([reading[k] for k in use]) for reading in readings]
+    if len(scripts[0].words) < 24:
+        return None
+    x = colours(levels, known)
+    raw = np.stack([fit(script, x, known, lags, rounds=1, model=model)[0] for script in scripts])
+    even = np.stack([np.convolve(np.pad(row, 1, "edge"), [0.25, 0.5, 0.25], "valid") for row in raw])
+    even = (even - even[0].mean()) / (even[0].std() + 1e-9)
+    if handicap is not None:
+        even = even - np.asarray(handicap)[:, None]
+    # Where each has the words, next to where the first would without a shift.
+    away = np.array([np.median([reading[k]["t"] - base[k]["t"] for k in use]) for reading in readings])
+    where = away[:, None] + np.asarray(lags)[None]
+    which, lag = np.unravel_index(even.argmax(), even.shape)
+    apart = np.abs(where - where[which, lag]) > 0.45
+    if lag in (0, len(lags) - 1) or not apart.any():
+        return None
+    height, lead = float(even[which, lag]), float(even[which, lag] - even[apart].max())
+    shift = float(lags[lag])
+    if exact:
+        near = shift + np.arange(-0.3, 0.31, 0.05)
+        own = fit(scripts[which], x, known, near)[0]
+        both = np.interp(near, lags, even[which]) + 0.5 * (own - own.mean()) / (own.std() + 1e-9)
+        shift = float(near[int(both.argmax())])
+    return int(which), shift, height, lead

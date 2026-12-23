@@ -99,7 +99,8 @@ FolioScene {
                     height: line.size * 1.1
                     place: Folio.chain([Folio.moved(0, angle / 360 * (scene?.drop ?? 0), 0), Folio.turnedY(turned), Folio.moved(0, 0, scene?.radius ?? 0)])
                     visible: Math.abs(off) < 500 && opacity > 0.01
-                    opacity: (front > 0 ? 1 : 0.22) * Math.max(0, 1 - Math.abs(off) / 500)
+                    // Round the back its words would be the wrong way round, right behind these.
+                    opacity: Math.max(0, Math.min(1, front * 5)) * Math.max(0, 1 - Math.abs(off) / 500)
 
                     FolioText {
                         id: label

@@ -1,5 +1,10 @@
 .pragma library
 
+.import "kit.js" as Kit
+
+// What has been found out since the shell began, for every page.
+var found = { slow: false };
+
 // Folio's brains, kept free of QML so they can be tested on their own: reading
 // a song's structure out of its timed lyrics, and fitting words into a box.
 
@@ -8,6 +13,11 @@
 var FAST = 4.25;
 function isFast(id) {
     return scenes.some(function (scene) { return scene.id === id && scene.least > 0; });
+}
+
+// Which of the shared engines plays a scene, "" for one with a file of its own.
+function engineOf(id) {
+    return Kit.engines[id] || "";
 }
 
 // Every scene, calmest first. `pace` is which third of the song it suits:
@@ -53,7 +63,15 @@ var scenes = [
     { id: "rush",     label: "Rush",      pace: [2], least: 2.6 },
     { id: "poster",   label: "Poster",    pace: [1, 2], least: 2.6, often: true },
     { id: "cuts",     label: "Cuts",      pace: [2], least: 2.6, most: 4.25, often: true }
-];
+].concat(Kit.scenes);
+
+// A number of its own for a name.
+function mark(id) {
+    var sum = 0;
+    for (var i = 0; i < id.length; i++)
+        sum = (sum * 31 + id.charCodeAt(i)) % 4093;
+    return sum;
+}
 
 var CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/;
 
@@ -239,7 +257,7 @@ function analyse(lines, off, limit) {
     }
     function rank(scene) {
         var id = scene.id;
-        return (uses[id] || 0) * (scene.often ? 0.6 : 1) + noise(song, id.charCodeAt(0) * 7 + id.length + id.charCodeAt(2)) * 0.9 - (scene.least ? 0.5 : 0);
+        return (uses[id] || 0) * (scene.often ? 0.6 : 1) + noise(song, mark(id)) * 0.9 - (scene.least ? 0.5 : 0);
     }
     var chosen = {}, previous = "", out = [];
     for (s = 0; s < sections.length; s++) {
@@ -461,17 +479,120 @@ function scaled(k) { return [k, 0, 0, 0, 0, k, 0, 0, 0, 0, k, 0, 0, 0, 0, 1]; }
 function lens(distance, x, y) {
     return [1, 0, -x / distance, x, 0, 1, -y / distance, y, 0, 0, 1, 0, 0, 0, -1 / distance, 1];
 }
+// b, then a. Written out: the 3D scenes do this some thousand times a second.
+function times(a, b) {
+    var b0 = b[0], b1 = b[1], b2 = b[2], b3 = b[3], b4 = b[4], b5 = b[5], b6 = b[6], b7 = b[7],
+        b8 = b[8], b9 = b[9], b10 = b[10], b11 = b[11], b12 = b[12], b13 = b[13], b14 = b[14], b15 = b[15];
+    var p = a[0], q = a[1], r = a[2], s = a[3], e = a[4], f = a[5], g = a[6], h = a[7], i = a[8], j = a[9], k = a[10], l = a[11];
+    var x = p * b0 + q * b4 + r * b8 + s * b12, y = p * b1 + q * b5 + r * b9 + s * b13, z = p * b2 + q * b6 + r * b10 + s * b14, w = p * b3 + q * b7 + r * b11 + s * b15;
+    p = a[12]; q = a[13]; r = a[14]; s = a[15];
+    return [x, y, z, w,
+            e * b0 + f * b4 + g * b8 + h * b12, e * b1 + f * b5 + g * b9 + h * b13, e * b2 + f * b6 + g * b10 + h * b14, e * b3 + f * b7 + g * b11 + h * b15,
+            i * b0 + j * b4 + k * b8 + l * b12, i * b1 + j * b5 + k * b9 + l * b13, i * b2 + j * b6 + k * b10 + l * b14, i * b3 + j * b7 + k * b11 + l * b15,
+            p * b0 + q * b4 + r * b8 + s * b12, p * b1 + q * b5 + r * b9 + s * b13, p * b2 + q * b6 + r * b10 + s * b14, p * b3 + q * b7 + r * b11 + s * b15];
+}
+// Boxes in the order to draw them in, so that each covers what is behind it. How far
+// off their middles are doesn't say: of two side by side the one reaching further
+// forward may well be the one that is covered. What does is a plane between the two:
+// the one on the viewer's side of it is in front. Each is { e, w, h, d, x, y, z, key,
+// under }: its matrix before a viewer at 0, 0, `far`, half its own sizes, how far it
+// reaches each way from its middle, and how far forward it is if nothing else decides. What is `under` everything comes first, by `key` alone.
+function fromBehind(boxes, far) {
+    var list = boxes.slice().sort(function (p, q) { return p.key - q.key || p.i - q.i; }), n = list.length, first = 0;
+    while (first < n && list[first].under)
+        first++;
+    for (var i = first; i < n; i++) {
+        var b = list[i], e = b.e, x = b.x, y = b.y, z = b.z;
+        // About the box it fills on the page.
+        var k0 = far / Math.max(far * 0.05, far - e[11] + z), k1 = far / Math.max(far * 0.05, far - e[11] - z);
+        b.x0 = Math.min((e[3] - x) * k0, (e[3] - x) * k1); b.x1 = Math.max((e[3] + x) * k0, (e[3] + x) * k1);
+        b.y0 = Math.min((e[7] - y) * k0, (e[7] - y) * k1); b.y1 = Math.max((e[7] + y) * k0, (e[7] + y) * k1);
+        b.behind = 0;
+        b.covers = [];
+    }
+    var any = false;
+    for (i = first; i < n; i++) {
+        for (var j = i + 1; j < n; j++) {
+            var p = list[i], q = list[j];
+            if (p.x1 <= q.x0 || q.x1 <= p.x0 || p.y1 <= q.y0 || q.y1 <= p.y0)
+                continue;
+            var side = before(p, q, far);
+            // q is in front of p, as the list has it, unless found otherwise.
+            if (side > 0) {
+                p.covers.push(q);
+                q.behind++;
+                any = true;
+            } else if (side < 0) {
+                q.covers.push(p);
+                p.behind++;
+            }
+        }
+    }
+    if (!any)
+        return list;
+    // From the front: the nearest that nothing still left covers, again and again.
+    var out = [], left = list.slice(first);
+    while (left.length > 0) {
+        for (i = left.length - 1; i > 0 && left[i].behind > 0; i--) {}
+        // Each covering the next, round in a ring: the nearest, then.
+        if (left[i].behind > 0)
+            i = left.length - 1;
+        var next = left.splice(i, 1)[0];
+        out.push(next);
+        for (j = 0; j < next.covers.length; j++)
+            next.covers[j].behind--;
+    }
+    return list.slice(0, first).concat(out.reverse());
+}
+// 1 if a side of box a has b beyond it and shows that a is in front, -1 if b is, 0 if
+// no side of it lies between them.
+function before(a, b, far) {
+    var said = faces(a, b, far), back = faces(b, a, far);
+    said |= back >> 1 | (back & 1) << 1;
+    // Neither can cover the other: no matter which is first.
+    if (said > 0)
+        return said === 1 ? 1 : said === 2 ? -1 : 0;
+    // Turned against each other there may still be a plane between two of their edges.
+    var m = a.e, o = b.e;
+    for (var k = 0; k < 3; k++) {
+        for (var l = 0; l < 3; l++) {
+            var x = m[4 + k] * o[8 + l] - m[8 + k] * o[4 + l], y = m[8 + k] * o[l] - m[k] * o[8 + l], z = m[k] * o[4 + l] - m[4 + k] * o[l];
+            if (x * x + y * y + z * z < 1e-6)
+                continue;
+            var one = Math.abs(x * m[0] + y * m[4] + z * m[8]) * a.w + Math.abs(x * m[1] + y * m[5] + z * m[9]) * a.h + Math.abs(x * m[2] + y * m[6] + z * m[10]) * a.d;
+            var two = Math.abs(x * o[0] + y * o[4] + z * o[8]) * b.w + Math.abs(x * o[1] + y * o[5] + z * o[9]) * b.h + Math.abs(x * o[2] + y * o[6] + z * o[10]) * b.d;
+            var mid = x * (o[3] - m[3]) + y * (o[7] - m[7]) + z * (o[11] - m[11]);
+            if (Math.abs(mid) < one + two)
+                continue;
+            var eye = (z * far - x * m[3] - y * m[7] - z * m[11]) * (mid < 0 ? -1 : 1);
+            // From between the two neither covers the other.
+            said |= eye < Math.abs(mid) - two ? 1 : 0;
+            said |= eye > one ? 2 : 0;
+            if (said === 3)
+                return 0;
+        }
+    }
+    return said === 1 ? 1 : said === 2 ? -1 : 0;
+}
+// What the faces of a tell where all of b is beyond one: 1 if b cannot cover a, 2 if a cannot cover b.
+function faces(a, b, far) {
+    var m = a.e, o = b.e, dx = o[3] - m[3], dy = o[7] - m[7], dz = o[11] - m[11], said = 0;
+    for (var k = 0; k < 3 && said < 3; k++) {
+        var x = m[k], y = m[4 + k], z = m[8 + k], own = (k === 0 ? a.w : k === 1 ? a.h : a.d) * (x * x + y * y + z * z);
+        var mid = x * dx + y * dy + z * dz;
+        var reach = Math.abs(x * o[0] + y * o[4] + z * o[8]) * b.w + Math.abs(x * o[1] + y * o[5] + z * o[9]) * b.h + Math.abs(x * o[2] + y * o[6] + z * o[10]) * b.d;
+        // They may sink into each other by a hair.
+        if (Math.abs(mid) - reach - own + 0.02 * Math.min(reach, own) + 0.5 < 0)
+            continue;
+        said |= (z * far - x * m[3] - y * m[7] - z * m[11]) * (mid < 0 ? -1 : 1) > own ? 2 : 1;
+    }
+    return said;
+}
 // All of them applied in turn, the last one first.
 function chain(list) {
     var m = list[0];
-    for (var k = 1; k < list.length; k++) {
-        var b = list[k], out = [];
-        for (var r = 0; r < 16; r += 4) {
-            for (var c = 0; c < 4; c++)
-                out.push(m[r] * b[c] + m[r + 1] * b[c + 4] + m[r + 2] * b[c + 8] + m[r + 3] * b[c + 12]);
-        }
-        m = out;
-    }
+    for (var k = 1; k < list.length; k++)
+        m = times(m, list[k]);
     return m;
 }
 function carried(m, x, y, z) {
@@ -544,7 +665,7 @@ function songCards(title, artist, off) {
     for (var c = 0; c < texts[0].length; c++)
         seed = (seed * 31 + texts[0].charCodeAt(c)) % 9973;
     // Only scenes that end with all of the words on the page.
-    var whole = scenes.filter(function (scene) { return ["dial", "steps", "horizon", "spiral", "flight", "ribbon", "score", "tower", "drum"].indexOf(scene.id) < 0; });
+    var whole = scenes.filter(function (scene) { return ["dial", "steps", "horizon", "spiral", "flight", "ribbon", "score", "tower", "drum"].indexOf(scene.id) < 0 && Kit.space[scene.id]?.unit !== "piece" && (scene.kit !== "stage" || ["drawers", "slots", "popup", "keys", "balance"].indexOf(scene.id) >= 0); });
     var on = whole.filter(function (scene) { return (off || []).indexOf(scene.id) < 0; });
     if (on.length === 0)
         on = whole;

@@ -104,17 +104,17 @@ FolioScene {
                     readonly property int place: row.modelData.first + index
                     readonly property bool lit: place < scene.sung
                     readonly property bool now: place === scene.sung - 1
-                    property real swell: now ? Math.min(0.5, 1.1 / Math.max(1, scene.ems[place])) : 0
+                    property real swell: now ? Math.min(0.5, 1.1 / Math.max(1, scene?.ems[place] ?? 1)) : 0
                     Behavior on swell { enabled: Appearance.animationsEnabled; SpringAnimation { spring: 6; damping: 0.3; epsilon: 0.002 } }
-                    readonly property real wide: scene.ems[place] * row.modelData.size * (1 + swell) * row.give
+                    readonly property real wide: !scene ? 0 : scene.ems[place] * row.modelData.size * (1 + swell) * row.give
                     readonly property real before: {
                         let sum = 0;
-                        for (let i = 0; i < index; i++)
+                        for (let i = 0; scene && i < index; i++)
                             sum += (items.itemAt(i)?.wide ?? 0) + scene.gap * row.modelData.size;
                         return sum;
                     }
                     width: wide
-                    x: scene.rtl ? row.width0 + scene.gap * row.modelData.size * (row.count - 1) - before - wide : before
+                    x: scene?.rtl ? row.width0 + scene.gap * row.modelData.size * (row.count - 1) - before - wide : before
                     FolioText {
                         id: letters
                         page: scene.page
@@ -124,7 +124,7 @@ FolioScene {
                         y: -row.modelData.top * row.modelData.size - letters.baselineOffset
                         transform: Scale {
                             origin.y: row.modelData.top * row.modelData.size + letters.baselineOffset + row.modelData.ink * row.modelData.size / 2
-                            xScale: word.wide / Math.max(1, scene.ems[word.place] * row.modelData.size)
+                            xScale: word.wide / Math.max(1, (scene?.ems[word.place] ?? 1) * row.modelData.size)
                             yScale: 1 + 0.35 * word.swell
                         }
                         tone: word.modelData.key || word.place === scene.longest ? scene.page.accentFor(scene.ink) : scene.ink

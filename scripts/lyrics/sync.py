@@ -2,27 +2,38 @@
 """Hear how early or late a song's lyrics are.
 
 Listens to the player's own stream, to the middle of the stereo picture, where
-singers are mixed, and looks for the one shift that lands the lyrics on it. Two
-ways: by what the words sound like (voices.py), and by syllables starting, for
-lyrics in letters the first can't read. The second alone can't tell a rap from
-itself a beat or two later. Nothing that is heard is kept or sent anywhere.
+singers are mixed, and looks for the one shift that lands the lyrics on it.
+Three ways: with a small speech model on the graphics card, where it is installed
+(letters.py), by what the words sound like (voices.py), and by syllables
+starting, for lyrics in letters the others can't read. The last alone can't tell
+a rap from itself a beat or two later. Nothing heard is kept or sent anywhere.
+
+Lyrics may also run away from a song, made for another release or stretched, and
+then no one shift will do. Other versions' times come along with the lines, and
+the ones that keep landing on the words are the ones to go by.
 
 The shift is worked out afresh every time: part of it is the player's own clock
 being off from its sound, as after a crossfade, so it needn't be the same for a
-song from one time to the next.
+song from one time to the next. What was found before is a guess to begin with,
+and takes less to be believed.
 
 stdin, one JSON object a line:
-  {"song": key, "app": desktop entry, "lines": [{"t", "text", "words"?}]}
+  {"song": key, "app": desktop entry, "lines": [{"t", "text", "words"?}],
+   "timings"?: [[seconds of every line], ...], "guess"?: [shift, seconds more a second]}
   {"now": epoch seconds, "pos": seconds, "playing": bool}   whenever it changes
 stdout:
-  {"song": key, "shift": seconds}   positive when the lyrics have to wait
+  {"song": key, "points": [[seconds in the lyrics, shift], ...], "line": [shift, seconds more a second]}
+  positive when the lyrics have to wait; the shift goes straight from point to
+  point. "line" is the same in short, to keep.
 """
 import ctypes
+import fcntl
 import json
 import os
 import re
 import select
 import signal
+import struct
 import subprocess
 import sys
 import threading
@@ -34,6 +45,7 @@ except ImportError:
     # Without it the lyrics keep the timing they came with.
     sys.exit(0)
 
+import letters
 import voices
 
 RATE = 22050
@@ -47,7 +59,8 @@ DELAY = 0.025 + WINDOW / RATE / 2   # from a sound to its frame's time stamp
 LAG = 5                 # frames compared with as many before them
 ENOUGH = 40             # lines after which a clear answer is final
 DOZE = 0.2              # seconds of sound taken at a time
-FIRST = 40              # seconds heard before the words are looked for
+FIRST = 20              # seconds heard before the words are looked for
+LAST = 140              # seconds heard after which what was found stays
 
 
 def smooth(x, sigma):
@@ -231,49 +244,184 @@ class Reader:
     """Looks for the words in what an Aligner has heard so far, now and then and
     beside the listening: it takes a second or two."""
 
-    def __init__(self, lines, model):
-        self.lines = [line for line in lines if re.search(r"\w", line.get("text") or "")]
+    def __init__(self, lines, timings, model, guess=None, prefer=0):
+        self.lines = lines
+        # The lines by each version's times; words timed one by one need no other.
+        self.readings = [lines]
+        if not any(line.get("words") for line in lines):
+            self.readings += [[dict(line, t=t) for line, t in zip(lines, times)]
+                              for times in timings if len(times) == len(lines)]
+        self.prefer = prefer if prefer < len(self.readings) else 0
+        self.guess = guess
+        if guess and not prefer and len(self.readings) > 1:
+            # The version that ran along the song like the last time.
+            times = np.array([line["t"] for line in lines])
+            rates = [np.polyfit(times, np.array([line["t"] for line in reading]) - times, 1)[0] for reading in self.readings]
+            self.prefer = int(np.argmin(np.abs(np.array(rates) - guess[1])))
         self.model = model
         self.next = FIRST
         self.work = None
-        self.found = None       # the last answer, with the seconds heard for it
-        self.clear = []         # clear ones, as (shift, seconds heard)
+        self.found = None       # the last answer, None if there was none, and the seconds heard for it
+        self.before = None      # the shift there, height and lead of the one before
+        self.told = 0           # seconds heard for the last that was sure
+
+    def at(self, reading, seconds):
+        """How much later than written a version has the lines about there."""
+        line = min(range(len(self.lines)), key=lambda k: abs(self.lines[k]["t"] - seconds))
+        return self.readings[reading][line]["t"] - self.lines[line]["t"]
 
     def look(self, aligner):
-        """A shift once it is sure, else None."""
+        """(reading, shift) once it is sure, else None."""
         if self.model is None:
             return None
         if self.work:
             if self.work.is_alive():
                 return None
             self.work = None
-            if self.found and self.found[0] and self.found[0][1]:
-                (shift, _, height, lead, _), seconds = self.found
-                # Twice the same, or as clear as only the right place has been.
-                sure = height > 3 and lead > 2.4 or any(abs(at - shift) < 0.25 for at, _ in self.clear)
-                self.clear.append((shift, seconds))
-                if sure:
-                    # One look differs a little from the next.
-                    return float(np.median([at for at, _ in self.clear]))
+            answer, seconds, place = self.found
+            before, self.before = self.before, None
+            if not answer:
+                return None
+            reading, shift, height, lead = answer
+            here = shift + self.at(reading, place)
+            self.before = here, height, lead
+            # Clear by itself, or the same twice. Not one of a hundred of these
+            # was wrong where the right place was among the choices.
+            sure = height > 2.4 and lead > 1.2
+            for other in [before] + ([(self.guess[0] + self.guess[1] * place, 9, 9)] if self.guess else []):
+                sure = sure or (other is not None and abs(other[0] - here) < 0.25
+                                and min(other[1], height) > 1.6 and min(other[2], lead) > 0.5)
+            if sure:
+                self.told = seconds
+                self.prefer = reading
+                return reading, shift
             return None
         seconds = aligner.known.sum() / FPS
         if seconds >= self.next:
-            self.next = seconds * 1.3
-            self.work = threading.Thread(target=self.read, args=(aligner.colour.copy(), aligner.known.copy(), seconds), daemon=True)
+            self.next = seconds * 1.25
+            place = np.flatnonzero(aligner.known)[-1] / FPS
+            self.work = threading.Thread(target=self.read, args=(aligner.colour.copy(), aligner.known.copy(), seconds, place), daemon=True)
             self.work.start()
         return None
 
-    def read(self, colour, known, seconds):
-        self.found = voices.place(self.lines, colour, known, self.model), seconds
+    def read(self, colour, known, seconds, place):
+        # Something has to speak against the times gone by so far.
+        handicap = [0 if k == self.prefer else 0.15 for k in range(len(self.readings))]
+        self.found = voices.choose(self.readings, colour, known, self.model, handicap=handicap), seconds, place
 
-    def allows(self, shift):
+    def near(self):
+        """How far off the lyrics were where it last looked, if it had an idea."""
+        if not self.found or not self.found[0] or self.found[0][3] < 0.4:
+            return None
+        return self.found[0][1] + self.at(self.found[0][0], self.found[2])
+
+    def allows(self, shift, place):
         """Whether a shift found otherwise is at all likely by the words."""
         if self.model is None or not self.found:
             return self.model is None
-        if self.found[0] is None:
-            return True
-        standing = self.found[0][4]
-        return abs(shift) <= -voices.LAGS[0] and np.interp(shift, voices.LAGS, standing) > standing.max() - 0.7
+        answer = self.found[0]
+        return not answer or answer[3] < 0.5 or abs(answer[1] + self.at(answer[0], place) - shift) < 0.4
+
+    def points(self, reading, shift):
+        """The shift along the song, by a version's times."""
+        later = np.array([(a["t"], b["t"] - a["t"] + shift) for a, b in zip(self.lines, self.readings[reading])])
+        if np.ptp(later[:, 1]) < 0.15:
+            return [[0, round(float(np.median(later[:, 1])), 2)]]
+        out = []
+        for start in np.arange(0, later[-1, 0] + 1, 12):
+            some = later[(later[:, 0] >= start) & (later[:, 0] < start + 12)]
+            if len(some):
+                out.append([round(float(np.median(some[:, 0])), 1), round(float(np.median(some[:, 1])), 2)])
+        return out
+
+
+class Listening:
+    """Goes by the words themselves, where the speech model is installed (see
+    letters.py), beside the taking in of sound."""
+
+    def __init__(self, readings, model=None, prefer=0, guess=None, usual=None):
+        self.hearing = letters.Hearing(readings, model)
+        self.able = self.hearing.able
+        self.prefer = prefer
+        self.guess = guess          # [shift, seconds more a second] of the last time
+        self.usual = usual          # how far off the song before was: mostly the player's clock
+        self.work = None
+        self.got = None
+        self.told = False
+        self.since = 0.0            # seconds of sound taken in
+        self.next = 7.0
+
+    def hear(self, sound, seconds):
+        # The two never touch the same: what is being worked on was taken out.
+        self.hearing.hear(sound, seconds)
+        self.since += len(sound) / RATE
+
+    def look(self, place, other=None):
+        """(reading, shift) once it is sure, else None. `other` is how far off the
+        lyrics are there by voices.py, which may have it right without being sure."""
+        if self.work:
+            if self.work.is_alive():
+                return None
+            self.work = None
+            if self.got and self.sure(place, other):
+                self.told = True
+                self.prefer = self.got[0]
+                return self.got[:2]
+            return None
+        if self.able and self.since >= self.next:
+            self.next = self.since + 2.5
+            self.work = threading.Thread(target=self.run, daemon=True)
+            self.work.start()
+        return None
+
+    def run(self):
+        try:
+            self.got = self.hearing.look(self.prefer)
+        except (OSError, ValueError, struct.error):
+            # No graphics card it can use, or no memory left on it.
+            self.able, self.got = False, None
+
+    def sure(self, place, other=None):
+        reading, shift, lead, count, share = self.got
+        if self.told:
+            return lead > 4
+        # Where it was before, or the song before was, it takes less.
+        likely = [there for there in (self.usual, other) if there is not None]
+        if self.guess:
+            likely.append(self.guess[0] + self.guess[1] * place)
+        here = shift + self.hearing.readings[reading][self.near(place)]["t"] - self.hearing.readings[0][self.near(place)]["t"]
+        if any(abs(here - other) < 0.3 for other in likely):
+            return lead > 2 and share > 0.4
+        return lead > 5 and share > 0.5
+
+    def near(self, place):
+        return min(range(len(self.hearing.readings[0])), key=lambda k: abs(self.hearing.readings[0][k]["t"] - place))
+
+    @property
+    def doubts(self):
+        """Whether others may say where the lyrics are."""
+        return not self.able or not self.told and self.since > 30 and (not self.got or self.got[2] < 1.5)
+
+    @property
+    def done(self):
+        if not self.told or not self.got:
+            return False
+        # Lyrics timed word by word don't run away; others are followed for longer.
+        timed = any(line.get("words") for line in self.hearing.readings[0])
+        return self.got[2] > 10 and self.got[3] >= (12 if timed else 24) or self.since > LAST
+
+    def stop(self):
+        if self.work:
+            self.work.join(3)
+        self.hearing.stop()
+
+
+def tell(song, points):
+    line = [points[0][1], 0]
+    if len(points) > 1:
+        rate, start = np.polyfit(*np.array(points).T, 1)
+        line = [round(float(start), 2), round(float(rate), 5)]
+    print(json.dumps({"song": song, "points": points, "line": line}), flush=True)
 
 
 def die_with_parent():
@@ -296,6 +444,12 @@ class Listener:
                  "--format", "f32", "--latency", "20ms", "--raw", "-"],
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0,
                 preexec_fn=die_with_parent)
+            # Room for some seconds: when it is full, sound is lost and what
+            # comes after would be put too early in the song.
+            try:
+                fcntl.fcntl(self.process.stdout, fcntl.F_SETPIPE_SZ, 1 << 20)
+            except (OSError, AttributeError):
+                pass
 
     @staticmethod
     def node(app):
@@ -316,14 +470,16 @@ class Listener:
 
 
 def main():
-    ear = aligner = listener = reader = None
+    ear = aligner = listener = reader = listening = None
+    usual = None            # how far off the last song was
     try:
         model = voices.taught()
     except (OSError, KeyError, ValueError):
         model = None
-    song, app, lines = "", "", []
+    song, app, lines, timings, guess = "", "", [], [], None
+    points = []             # as last told
     clock = None            # (epoch seconds, position, playing)
-    shift, settled, looked = 0.0, 0, 0.0
+    settled, looked = False, 0.0
     paced = 0.0             # when the last frame came, evened out
     told = []               # clear answers so far, as (shift, lines)
     rest = b""
@@ -333,12 +489,23 @@ def main():
     dozing = 0.0            # until when the sound is left to gather
 
     def fresh():
-        nonlocal ear, aligner, reader, settled, looked, rest, told
-        ear, aligner, settled, looked, rest, told = Ear(), Aligner(lines), 0, time.time(), b"", []
-        reader = Reader(lines, model)
+        nonlocal ear, aligner, reader, listening, settled, looked, rest, told
+        ear, aligner, settled, looked, rest, told = Ear(), Aligner(lines), False, time.time(), b"", []
+        # Which version it goes by doesn't change with the player's clock.
+        reader = Reader(lines, timings, model, guess, reader.prefer if reader and reader.lines is lines else 0)
+        # The model stays from one to the next, it takes a second to load.
+        running, prefer = None, reader.prefer
+        if listening:
+            if listening.work:
+                listening.work.join(3)
+            running = listening.hearing.model
+            prefer = listening.prefer if listening.hearing.readings[0] is lines else prefer
+        listening = Listening(reader.readings, running, prefer, guess, usual)
+        if not listening.able:
+            listening.stop()
 
     while True:
-        wanted = bool(aligner) and settled < 2 and clock is not None and clock[2] and len(aligner.events) >= 8
+        wanted = bool(aligner) and not settled and clock is not None and clock[2] and len(aligner.events) >= 8
         if wanted and not listener:
             listener = Listener(app)
             if not listener.process:
@@ -346,9 +513,14 @@ def main():
                 listener = None
                 wanted = False
             ear, rest = Ear(), b""
+            if listening.work:
+                listening.work.join(3)
+            listening.hearing.cut()
         elif listener and not wanted:
             listener.stop()
             listener = None
+            if settled:
+                listening.stop()
 
         left = dozing - time.time() if listener else 0
         inputs = [stdin] + ([listener.process.stdout.fileno()] if listener and left <= 0 else [])
@@ -367,7 +539,8 @@ def main():
                     continue
                 if "song" in message:
                     song, app, lines = message["song"], message.get("app", ""), message.get("lines") or []
-                    shift, clock = 0.0, None
+                    timings, guess = message.get("timings") or [], message.get("guess")
+                    points, clock = [], None
                     if listener:
                         listener.stop()
                         listener = None
@@ -382,7 +555,7 @@ def main():
                     clock = now
 
         if listener and listener.process and listener.process.stdout.fileno() in ready:
-            data = os.read(listener.process.stdout.fileno(), 1 << 16)
+            data = os.read(listener.process.stdout.fileno(), 1 << 20)
             arrived = time.time()
             if not data:
                 listener.stop()
@@ -404,36 +577,55 @@ def main():
                 if clock and clock[2]:
                     when = paced - (count - 1 - k) / FPS - DELAY
                     aligner.hear(clock[1] + when - clock[0], heard)
+            if count and listening.able and clock and clock[2]:
+                listening.hear(sound, clock[1] + paced - 0.025 - clock[0])
             rest = rest[count * size:]
 
         if listener and time.time() - looked > 2.5:
             looked = time.time()
-            read = reader.look(aligner)
+            place = clock[1] + looked - clock[0] if clock else 0
+            read = listening.look(place, reader.near())
             if read is not None:
-                if abs(read - shift) > 0.06:
-                    shift = read
-                    print(json.dumps({"song": song, "shift": round(shift, 2), "by": "words"}), flush=True)
-                # Once more with twice as much heard, then it is final.
-                settled = 2 if reader.clear[-1][1] > 2 * reader.clear[0][1] or reader.clear[-1][1] > 120 else 0
+                found = reader.points(*read)
+                if len(found) != len(points) or max(abs(a[1] - b[1]) for a, b in zip(found, points)) > 0.06:
+                    points = found
+                    tell(song, points)
+                usual = min(points, key=lambda point: abs(point[0] - place))[1]
+            if listening.done:
+                settled = True
+            if listening.told:
+                continue
+            read = reader.look(aligner)
+            if not listening.doubts:
+                continue
+            if read is not None:
+                found = reader.points(*read)
+                if len(found) != len(points) or max(abs(a[1] - b[1]) for a, b in zip(found, points)) > 0.06:
+                    points = found
+                    tell(song, points)
+                # With this much heard it is final.
+                settled = reader.told > LAST
                 continue
             # The words have said it; the syllables have nothing to add.
-            if reader.clear:
+            if reader.told:
+                settled = aligner.known.sum() / FPS > 1.5 * LAST
                 continue
             found = aligner.shift()
-            if found and found[2] and reader.allows(found[0]):
+            if found and found[2] and clock and reader.allows(found[0], clock[1]):
                 # Told twice, the second time by more lines.
                 sure = any(n < found[1] and abs(at - found[0]) < 0.1 for at, n in told)
                 told.append((found[0], found[1]))
                 if not sure:
                     continue
-                if abs(found[0] - shift) > 0.06:
-                    shift = found[0]
-                    print(json.dumps({"song": song, "shift": round(shift, 2), "lines": found[1]}), flush=True)
-                    settled = 0
+                if not points or len(points) > 1 or abs(found[0] - points[0][1]) > 0.06:
+                    points = [[0, round(found[0], 2)]]
+                    tell(song, points)
                 elif found[1] >= ENOUGH:
-                    settled += 1
+                    settled = True
     if listener:
         listener.stop()
+    if listening:
+        listening.stop()
 
 
 if __name__ == "__main__":

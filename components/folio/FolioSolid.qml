@@ -58,7 +58,8 @@ FolioScene {
                 pitch: -8 + (1 - part.t) * 30 * side + away * 60
                 roll: side * -4 + away * 14 * side + part.actor.tremble * 4
                 zoom: !scene ? 1 : (0.45 + 0.55 * part.t) * (1 + 0.5 * (part.actor.wide - 1)) * (1 + 0.22 * part.actor.hit * part.actor.force) * (1 + 0.05 * scene.page.pulse) * (1 - 0.4 * away)
-                aimY: away * (scene?.height ?? 0) * 0.85
+                // Up from below as the one before goes off over it, not through it.
+                aimY: (away * 0.85 - (1 - part.t) * 0.62) * (scene?.height ?? 0)
                 opacity: Math.min(1, part.t * 3) * (1 - away)
 
                 // Slices from the back to the front, close enough together to

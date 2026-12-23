@@ -45,7 +45,14 @@ Item {
         const at = page.wordless ? Folio.lineAt(page.lines, page.pos) : LyricsService.activeIndex;
         const next = page.lines[at + 1];
         // Sooner when the page has to turn as well, which takes a while.
-        return next && next.time - page.pos < (page.toneAt(at + 1) !== page.toneAt(at) ? 0.5 : Folio.isFast(page.sceneFor(at + 1).scene) && !page.hurried(at + 1) ? 0.32 : 0.26) ? at + 1 : at;
+        return next && next.time - page.pos < (page.crossing(at + 1) && !page.hurried(at + 1) ? 0.46 : page.toneAt(at + 1) !== page.toneAt(at) ? 0.5 : Folio.isFast(page.sceneFor(at + 1).scene) && !page.hurried(at + 1) ? 0.32 : 0.26) ? at + 1 : at;
+    }
+
+    // Whether that line or the one before it is a 3D scene: the camera then goes from
+    // one to the other; see FolioCross.
+    function crossing(index: int): bool {
+        const built = kind => ["stage", "space"].includes(Folio.engineOf(kind));
+        return page.joins && page.cameraStrength > 0 && index > 0 && (built(page.sceneFor(index).scene) || built(page.sceneFor(index - 1).scene));
     }
 
     // Lines the music has changed the plan for; see decide() and onDrop.
@@ -191,7 +198,7 @@ Item {
 
     FolioGround {
         id: ground
-        led: ticking.running
+        led: page.ticks
         anchors.fill: parent
         dark: page.shownDark
         paper: page.paperFor(page.shownDark)
@@ -253,7 +260,7 @@ Item {
     readonly property real heardStrength: page.cameraStrength * page.vigour * (1 - 0.5 * page.quickAt(page.index))
     // The same, but it only changes with the drift, not on every refresh.
     property real moveStrength: page.cameraStrength
-    onHeardStrengthChanged: if (!ticking.running) page.moveStrength = page.heardStrength
+    onHeardStrengthChanged: if (!page.ticks) page.moveStrength = page.heardStrength
     function quickAt(index: int): real {
         return Math.max(0, Math.min(1, ((page.plan[index]?.rush ?? 0) - 2.6) / 0.6));
     }
@@ -340,25 +347,49 @@ Item {
     // The clock for what only creeps: words hanging in place and the camera. In a
     // small page half the steps do, each still less than a pixel.
     property real drift: 0
+    onTicksChanged: ticking.last = Date.now()
+    readonly property bool ticks: page.visible && Appearance.animationsEnabled && page.cameraStrength > 0 && page.clockRate > 0
+    // On a screen that is no faster than that anyway, a step for each of its frames:
+    // evener, and none for nothing. How fast it is is seen from the first few.
+    property bool framed: false
+    FrameAnimation {
+        property bool known: false
+        property var seen: []
+        running: page.ticks && !page.light && (page.framed || !known)
+        onTriggered: {
+            if (page.framed) {
+                ticking.step();
+                return;
+            }
+            seen.push(frameTime);
+            if (seen.length < 40)
+                return;
+            known = true;
+            // Many in a row late would be the computer, not the screen.
+            page.framed = seen.sort((a, b) => a - b)[10] > 1 / 80;
+        }
+    }
     Timer {
         id: ticking
         // Slow things don't need every refresh of a fast screen, and a timer,
         // unlike an animation, doesn't have the page drawn when nothing moved.
-        interval: page.width < 900 ? 16 : 11
+        interval: page.light ? 33 : page.width < 900 ? 16 : 11
         repeat: true
-        running: page.visible && Appearance.animationsEnabled && page.cameraStrength > 0 && page.clockRate > 0
+        running: page.ticks && (page.light || !page.framed)
         property double last: 0
         property real owed: 0
         property int count: 0
-        onRunningChanged: ticking.last = Date.now()
-        onTriggered: {
-            const now = Date.now(), step = Math.max(0, Math.min(0.05, (now - ticking.last) / 1000)) * page.clockRate;
+        onTriggered: ticking.step()
+        function step(): void {
+            const now = Date.now();
+            page.clocked(now - ticking.last);
+            const step = Math.max(0, Math.min(0.05, (now - ticking.last) / 1000)) * page.clockRate;
             ticking.last = now;
             ticking.owed += step;
             page.clock += step;
             beats.step(now);
             ground.slide(now);
-            if (++ticking.count % 2 && page.width < 900)
+            if (++ticking.count % 2 && page.width < 900 && !page.light)
                 return;
             page.drift = page.clock;
             page.moveStrength = page.heardStrength;
@@ -382,7 +413,7 @@ Item {
     LyricBeats {
         id: beats
         awake: page.visible
-        led: ticking.running
+        led: page.ticks
         pace: ticking.interval
         strength: ({ off: 0, light: 0.55, strong: 1 })[Config.options?.media?.folioBeats ?? "light"] ?? 0.55
         follow: page.follow || page.acting
@@ -470,6 +501,7 @@ Item {
         // The same scene again, for the next line.
         const again = !!old && !!next && page.front?.kind === kind;
         carrier.cancel();
+        cross.finish();
         if (!old || !page.joins || !old.slot) {
             old?.leave();
             page.turn("", null);
@@ -485,6 +517,18 @@ Item {
             old.slot.move(520, Easing.InOutQuad, true);
             next.slot.move(760, Easing.OutCubic, false);
             page.turn(way > 0 ? "right" : "left", null);
+            return;
+        }
+        // Into a 3D scene, or out of one.
+        if (next && page.cameraStrength > 0 && kind !== "interlude" && page.front?.kind !== "interlude" && (old.spatial || next.spatial) && page.sceneFor(line).drop !== true) {
+            old.hold();
+            page.turnedTo = page.dark;
+            // The last turn may still have been under way.
+            if (turnover.visible)
+                page.shownDark = turnover.dark;
+            turnover.cancel();
+            flare.cancel();
+            cross.start(old, next, page.front.kind, line, flips, page.hurried(line) ? 380 : page.quickAt(line) > 0.5 ? 560 : 860);
             return;
         }
         // Fast lines. In the scenes made for them a block of the last one flies over
@@ -647,17 +691,33 @@ Item {
         if (want >= 0)
             page.decide(want);
         const kind = want < 0 ? "interlude" : page.sceneFor(want).scene;
-        const component = want < 0 ? interludeScene : page.sceneTypes[kind] ?? serifScene;
+        const component = want < 0 ? interludeScene : page.componentFor(kind);
         // Quiet passages are set smaller.
-        const slot = slotComponent.createObject(stage, {
-            page: page,
-            size: want >= 0 && page.hearing ? 0.84 + 0.16 * Math.min(1, beats.energy / 0.6) : 1
-        });
+        const size = want >= 0 && page.hearing ? 0.84 + 0.16 * Math.min(1, beats.energy / 0.6) : 1;
+        const ready = page.spare;
+        page.spare = null;
+        if (ready && !force && ready.line === want && ready.kind === kind && ready.dark === page.dark) {
+            // Not quite done yet, on a slow computer.
+            if (!ready.scene) {
+                ready.making.forceCompletion();
+                ready.scene = ready.making.object;
+            }
+            ready.slot.size = size;
+            ready.slot.visible = true;
+            page.newShot(want);
+            page.join(old, ready.scene, kind, want);
+            page.front = { scene: ready.scene, shownLine: want, kind: kind, look: "" };
+            return;
+        }
+        page.discard(ready);
+        const slot = slotComponent.createObject(stage, { page: page, size: size });
         const settings = { page: page, lineIndex: Math.max(0, want), words: want < 0 ? [] : page.wordsFor(want), dark: page.dark, slot: slot };
         if (component === worldScene)
             settings.headline = kind === "headline";
         if (component === serifScene)
             settings.device = kind;
+        if (Folio.engineOf(kind))
+            settings.kind = kind;
         if (component === interludeScene)
             Object.assign(settings, { look: look, delay: page.changing && old ? 120 : 0 });
         page.newShot(want);
@@ -668,6 +728,44 @@ Item {
     function resync(): void {
         page.sync(false);
     }
+
+    // Of all the scenes only the one on the page exists, the last one until it has
+    // gone, and for a moment the next: made just before its line, while nothing
+    // else is starting, so that it is there at once.
+    property var spare: null
+    readonly property bool soon: page.nextLine !== null && page.nextLine.time - page.pos < 1.3
+    onSoonChanged: if (page.soon) prepare.restart()
+    Timer { id: prepare; interval: 60; onTriggered: page.makeSpare() }
+    function discard(spare: var): void {
+        spare?.making.forceCompletion();
+        spare?.slot.destroy();
+    }
+    function dropSpare(): void {
+        page.discard(page.spare);
+        page.spare = null;
+    }
+    function makeSpare(): void {
+        const line = page.index + 1;
+        if (page.spare?.line === line || page.songDue || !page.soon || stage.width <= 0 || !(page.lines[line]?.text ?? "").trim())
+            return;
+        page.dropSpare();
+        const kind = page.sceneFor(line).scene;
+        // The others move from the moment they are made.
+        if (!Folio.engineOf(kind))
+            return;
+        const slot = slotComponent.createObject(stage, { page: page, visible: false });
+        // Piece by piece, in what is left of each frame, so that nothing on the page
+        // stops for it.
+        const dark = page.toneAt(line), making = page.componentFor(kind).incubateObject(slot.body, {
+            page: page, lineIndex: line, words: page.wordsFor(line), dark: dark, slot: slot, kind: kind
+        }, Qt.Asynchronous);
+        const spare = { line: line, kind: kind, slot: slot, dark: dark, making: making, scene: making.status === Component.Ready ? making.object : null };
+        making.onStatusChanged = status => { if (status === Component.Ready) spare.scene = making.object; };
+        page.spare = spare;
+    }
+    function componentFor(kind: string): var {
+        return ({ stage: stageScene, space: kitScene, letters: lettersScene, lens: lensScene })[Folio.engineOf(kind)] ?? page.sceneTypes[kind] ?? serifScene;
+    }
     // The next song: its title first, whatever the page was doing.
     property bool songDue: false
     property string lastTitle: ""
@@ -675,6 +773,7 @@ Item {
     function nextSong(): void {
         page.songDue = false;
         page.live = ({});
+        page.dropSpare();
         page.restFrom = 0;
         page.changing = true;
         page.sync(true);
@@ -699,6 +798,7 @@ Item {
         if (page.songDue)
             return;
         page.live = ({});
+        page.dropSpare();
         // The song's title can stay up while its lyrics come in.
         if (page.front?.look && page.resting && page.lookNow() === page.front.look) {
             page.turn("", null);
@@ -709,13 +809,19 @@ Item {
     // Set the page again from scratch, for a new size or setting.
     function rebuild(): void {
         carrier.cancel();
+        cross.finish();
+        page.dropSpare();
         page.front?.scene.remove();
         page.front = null;
         page.turn("", null);
         page.sync(false);
     }
 
-    onIndexChanged: Qt.callLater(page.resync)
+    onIndexChanged: {
+        Qt.callLater(page.resync);
+        // Short lines: the one after is due already.
+        prepare.restart();
+    }
     onRestPartChanged: Qt.callLater(page.resync)
     onRestTurnsChanged: Qt.callLater(page.resync)
     onSongArtChanged: Qt.callLater(page.resync)
@@ -745,6 +851,10 @@ Item {
 
     Component { id: slotComponent; FolioSlot {} }
     Component { id: interludeScene; FolioInterlude {} }
+    Component { id: stageScene; FolioStage {} }
+    Component { id: kitScene; FolioKit {} }
+    Component { id: lettersScene; FolioLetters {} }
+    Component { id: lensScene; FolioLens {} }
     Component { id: worldScene; FolioWorld {} }
     Component { id: serifScene; FolioSerif {} }
     Component { id: threadScene; FolioThread {} }
@@ -814,6 +924,12 @@ Item {
             id: carrier
             onLanded: if (page.front) page.front.scene.awaiting = false
         }
+        FolioCross {
+            id: cross
+            anchors.fill: parent
+            page: page
+            onDone: flipped => { if (flipped) page.shownDark = page.turnedTo; }
+        }
     }
 
     // In a short pause a ring closes until the singing starts again.
@@ -844,7 +960,31 @@ Item {
     }
 
     // ── Finish ───────────────────────────────────────────────────────────
-    readonly property bool blurring: Appearance.animationsEnabled && page.cameraStrength > 0
+    // For a computer that is slow: thirty steps a second instead of sixty to ninety,
+    // no blur on fast moves, and the 3D scenes without their trimmings. By itself
+    // where the page is seen not to keep up.
+    readonly property string lightness: Config.options?.media?.folioLight ?? "auto"
+    readonly property bool light: page.lightness === "on" || (page.lightness === "auto" && page.slow)
+    property bool slow: Folio.found.slow
+    // Told how long each step of the clock took, in ms. If a third of ten seconds
+    // goes by in steps that are plainly seen, twice over, the computer is slow.
+    property real watched: 0
+    property real lost: 0
+    property int misses: 0
+    function clocked(took: real): void {
+        if (page.light || page.lightness !== "auto" || took > 600)
+            return;
+        page.watched += took;
+        if (took > 38)
+            page.lost += took;
+        if (page.watched < 10000)
+            return;
+        page.misses = page.lost > page.watched / 3 ? page.misses + 1 : 0;
+        page.watched = page.lost = 0;
+        if (page.misses >= 2)
+            page.slow = Folio.found.slow = true;
+    }
+    readonly property bool blurring: Appearance.animationsEnabled && !page.light && page.cameraStrength > 0
         && (Config.options?.media?.folioBlur ?? true)
 
     // Grain over everything, so ink and paper look printed on the same sheet.
@@ -857,5 +997,12 @@ Item {
         property real strength: page.shownDark ? 0.15 : 0.17
         // A new set of specks eight times a second, like film.
         property real seed: Math.floor(page.clock * 8) % 64
+        property var tile: ShaderEffectSource {
+            sourceItem: ShaderEffect { width: 512; height: 512; fragmentShader: "folio/tooth.qsb" }
+            textureSize: Qt.size(512, 512)
+            wrapMode: ShaderEffectSource.Repeat
+            live: false
+            visible: false
+        }
     }
 }

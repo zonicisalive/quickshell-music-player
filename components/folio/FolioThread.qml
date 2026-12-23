@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Shapes
 import "../../common"
 import "folio.js" as Folio
 
@@ -31,9 +30,10 @@ FolioScene {
 
     // Slow time for the specks to drift on.
     property real drift: 0
-    NumberAnimation on drift {
-        running: Appearance.animationsEnabled && scene.sung < scene.words.length
-        from: 0; to: 60; duration: 60000
+    Connections {
+        target: scene.page
+        enabled: scene.sung < scene.words.length
+        function onDriftChanged() { scene.drift = scene.page.drift; }
     }
 
     // The web: each word to the next, and here and there one further on.
@@ -50,7 +50,9 @@ FolioScene {
     Repeater {
         model: scene.links
 
-        Shape {
+        // Drawn by hand: with Shapes every one of them would be cut into
+        // triangles anew on every frame.
+        ShaderEffect {
             id: thread
             required property var modelData
             readonly property Item from: wordItems.count > modelData.from ? wordItems.itemAt(modelData.from) : null
@@ -59,22 +61,21 @@ FolioScene {
             // holds until the word it leads to is sung.
             readonly property bool taut: !scene.leaving
                 && (modelData.main ? modelData.to >= scene.sung : modelData.from >= scene.sung)
-            anchors.fill: parent
+            readonly property real dx: (to?.midX ?? 0) - (from?.midX ?? 0)
+            readonly property real dy: (to?.midY ?? 0) - (from?.midY ?? 0)
+            x: from?.midX ?? 0
+            y: (from?.midY ?? 0) - height / 2
+            width: Math.hypot(dx, dy)
+            height: 4
+            transformOrigin: Item.Left
+            rotation: Math.atan2(dy, dx) * 180 / Math.PI
             visible: opacity > 0
-            preferredRendererType: Shape.CurveRenderer
             opacity: taut ? (modelData.main ? 0.55 : 0.28) : 0
             Behavior on opacity { enabled: Appearance.animationsEnabled; NumberAnimation { duration: 260 } }
-
-            ShapePath {
-                strokeColor: scene.ink
-                strokeWidth: 1
-                strokeStyle: thread.modelData.main ? ShapePath.DashLine : ShapePath.SolidLine
-                dashPattern: [4, 4]
-                fillColor: "transparent"
-                startX: thread.from?.midX ?? 0
-                startY: thread.from?.midY ?? 0
-                PathLine { x: thread.to?.midX ?? 0; y: thread.to?.midY ?? 0 }
-            }
+            fragmentShader: "dash.qsb"
+            property size size: Qt.size(width, height)
+            property color ink: scene.ink
+            property real whole: modelData.main ? 0 : 1
         }
     }
 

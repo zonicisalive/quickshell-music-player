@@ -17,20 +17,23 @@ layout(std140, binding = 0) uniform buf {
 };
 layout(binding = 1) uniform sampler2D source;
 
-const int STEPS = 18;
+// As many copies as it takes for them to run together.
+const int MOST = 18;
 
 void main() {
     vec2 at = qt_TexCoord0 * size - middle;
     // Each pixel starts a little differently, so no copies show.
     float jitter = fract(sin(dot(qt_TexCoord0 * size, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
     vec4 sum = vec4(0.0);
-    for (int i = 0; i < STEPS; i++) {
-        float t = (float(i) + 0.5 + jitter) / float(STEPS) - 0.5;
+    float far = length(run) + length(at) * (abs(zoom) + abs(spin));
+    int steps = clamp(int(far * 0.4), 6, MOST);
+    for (int i = 0; i < steps; i++) {
+        float t = (float(i) + 0.5 + jitter) / float(steps) - 0.5;
         float a = spin * t, c = cos(a), s = sin(a);
         vec2 p = vec2(c * at.x - s * at.y, s * at.x + c * at.y) * exp(zoom * t) + run * t + middle;
         vec2 uv = p / size;
         if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0)
             sum += texture(source, uv);
     }
-    fragColor = sum / float(STEPS) * qt_Opacity;
+    fragColor = sum / float(steps) * qt_Opacity;
 }

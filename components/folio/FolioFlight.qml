@@ -144,10 +144,12 @@ FolioScene {
             readonly property bool reached: over || sung > 0
             readonly property int behind: scene.boards.indexOf(scene.here) - scene.boards.indexOf(board)
             readonly property real near: room.nearness(at.x, at.y, at.z)
+            // Seen from behind its words would be the wrong way round.
+            readonly property bool facing: room.faces(board.place)
             width: w
             height: h
             visible: reached && opacity > 0.01 && near < 0.6
-            opacity: !reached ? 0 : behind > 1 ? 0 : near > 0.3 ? Math.max(0, (0.6 - near) / 0.3) : behind > 0 ? 0.34 : 1
+            opacity: !reached || !facing ? 0 : behind > 1 ? 0 : near > 0.3 ? Math.max(0, (0.6 - near) / 0.3) : behind > 0 ? 0.34 : 1
             Behavior on opacity { enabled: Appearance.animationsEnabled; NumberAnimation { duration: 240 } }
 
             readonly property bool rtl: Folio.isRtl(words)

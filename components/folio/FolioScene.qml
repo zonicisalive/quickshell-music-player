@@ -73,6 +73,15 @@ Item {
             scene.destroy();
     }
 
+    // While FolioCross takes the page from one 3D scene to the next: where this one
+    // is, for its FolioSpace, and how far it has gone, if it is the old one.
+    property var travel: null
+    // Whether it goes there itself; the others are carried as they are, as a sheet.
+    property bool spatial: false
+    // Show it where it is now.
+    function settle(): void {}
+    property real parting: 0
+
     property bool leaving: false
     // 0..1 through the exit.
     property real leaveT: 0

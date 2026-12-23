@@ -14,3 +14,4 @@ PlayerIconButton 1.0 PlayerIconButton.qml
 PlayerSongText 1.0 PlayerSongText.qml
 PlayerBackdrop 1.0 PlayerBackdrop.qml
 StyleCurtain 1.0 StyleCurtain.qml
+PlayerVolume 1.0 PlayerVolume.qml

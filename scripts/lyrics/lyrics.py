@@ -15,6 +15,7 @@ what counts as the same song, and rank_of() for which recording of it.
 
 from __future__ import annotations
 
+import difflib
 import json
 import os
 import re
@@ -38,6 +39,7 @@ TIMEOUT = 6
 # How long a better provider may keep a finished fallback's answer waiting.
 FALLBACK_GRACE = 2.5
 REQUEST_DELAY = 0.25
+LRCMUX = "https://api.lrcmux.dev"
 USER_AGENT = "QS-Music-Player/1.1 (https://github.com/zonicisalive/quickshell-music-player/)"
 
 STAMP = re.compile(r"\[(\d{1,3}):(\d{2}(?:[.:]\d{1,3})?)\]")
@@ -308,6 +310,68 @@ def in_step(a: list, b: list) -> bool:
     return met >= 0.6 * len(few)
 
 
+def words_of(lines: list) -> list:
+    """[(word, seconds of its line, whether it opens the line)]"""
+    return [(word, line["t"], n == 0) for line in lines
+            for n, word in enumerate(re.findall(r"[^\W_]+", line["text"].lower().replace("'", "")))]
+
+
+def retimed(lines: list, other: list):
+    """When each of `lines` comes by the times of another version, whose lines may
+    be broken elsewhere; None if they aren't the same words."""
+    ours, theirs = words_of(lines), words_of(other)
+    known = []
+    matcher = difflib.SequenceMatcher(None, [w[0] for w in ours], [w[0] for w in theirs], autojunk=False)
+    blocks = matcher.get_matching_blocks()
+    if sum(block.size for block in blocks) < 0.8 * max(1, len(ours)):
+        return None
+    for block in blocks:
+        for k in range(block.size):
+            (_, at, opens), (_, there, opened) = ours[block.a + k], theirs[block.b + k]
+            if opens and opened and (not known or at > known[-1][0]):
+                known.append((at, there - at))
+    if len(known) < 10:
+        return None
+    # A line that is off by itself says nothing of the rest.
+    known = [(at, sorted(d for _, d in known[max(0, k - 2):k + 3])[len(known[max(0, k - 2):k + 3]) // 2])
+             for k, (at, _) in enumerate(known)]
+    out, k = [], 0
+    for line in lines:
+        while k + 1 < len(known) and known[k + 1][0] <= line["t"]:
+            k += 1
+        (a, da), (b, db) = known[k], known[min(k + 1, len(known) - 1)]
+        share = min(1.0, max(0.0, (line["t"] - a) / (b - a))) if b > a else 0.0
+        out.append(round(line["t"] + da + (db - da) * share, 2))
+    return out
+
+
+def other_timings(lines: list, candidates: list, most: int = 4) -> list:
+    """The ways other versions time these lines, where they run away from this one
+    or from each other: made for another release, or stretched. Which is right
+    only the song can tell, see sync.py. A version that is off by the same all
+    along is no other timing, only a shift. The commonest come first."""
+    found = []      # [times, how many have them]
+    for other, _ in candidates:
+        if other is lines:
+            continue
+        times = retimed(lines, other)
+        if times is None:
+            continue
+        for kept in [[[line["t"] for line in lines], 0]] + found:
+            apart = sorted(a - b for a, b in zip(times, kept[0]))
+            if apart[-1 - len(apart) // 20] - apart[len(apart) // 20] < 0.35:
+                kept[1] += 1
+                break
+        else:
+            found.append([times, 1])
+    found.sort(key=lambda item: -item[1])
+    return [times for times, _ in found[:most]]
+
+
+# Other ways to time the lines a provider gave, by its name.
+TIMINGS = {}
+
+
 def pick_by_consensus(candidates: list, duration) -> list:
     """The parsed lines most uploads agree on.
 
@@ -408,7 +472,9 @@ def find_lyrics(title: str, artist: str, album: str, duration) -> tuple:
 
     for rank in (RIGHT, LIKELY, DOUBTFUL):
         if ranked[rank]:
-            return pick_by_consensus(ranked[rank], duration), rank
+            lines = pick_by_consensus(ranked[rank], duration)
+            TIMINGS["lrclib"] = other_timings(lines, ranked[rank])
+            return lines, rank
     if not had_response and last_error is not None:
         raise last_error
     return [], None
@@ -552,6 +618,49 @@ def fetch_amll(spotify_id: str) -> list:
         return []
 
 
+def fetch_lrcmux(title: str, artist: str, album: str, duration) -> tuple:
+    """As find_lyrics(). Asks Deezer, KuGou and YouTube Music for us, mostly with
+    every word timed."""
+    wanted = Song(title, artist)
+    asked = {"artist": artist, "title": title, "level": "word", "format": "json"}
+    if album:
+        asked["album"] = album
+    if duration:
+        asked["duration"] = str(int(duration))
+    try:
+        payload = json.loads(get_text("%s/get?%s" % (LRCMUX, urllib.parse.urlencode(asked)), timeout=5))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return [], None
+        raise
+    track, meta = payload.get("track") or {}, payload.get("meta") or {}
+    rank = rank_of(wanted, Song(track.get("title") or "", track.get("artist") or ""), duration, track.get("duration") or 0)
+    if rank is None or meta.get("level") not in ("word", "line"):
+        return [], None
+    lines = []
+    for line in payload.get("lines") or []:
+        start = (line.get("start") or 0) / 1000
+        entry = {"t": round(start, 3), "text": (line.get("text") or "").strip()}
+        words = []
+        for word in line.get("words") or []:
+            text = word.get("text") or ""
+            # Spaces come after a word, before one, or by themselves.
+            if words and (not text.strip() or text[:1].isspace()):
+                words[-1]["sp"] = True
+            if text.strip():
+                words.append({"t": round(word["start"] / 1000, 3), "d": round(max(0, word["end"] - word["start"]) / 1000, 3),
+                              "text": text.strip(), "sp": text[-1:].isspace()})
+        if words:
+            words[-1]["sp"] = True
+            entry["words"] = words
+        lines.append(entry)
+    lines = drop_credits(lines, wanted)
+    if sum(bool(line["text"]) for line in lines) <= 2:
+        return [], None
+    # Lines alone are had elsewhere, from more people.
+    return lines, rank if any(line.get("words") for line in lines) else max(rank, LIKELY)
+
+
 # NetEase prefixes its LRC with timed credit lines — "作词 : …" (lyricist),
 # "作曲 : …" (composer), "编曲 : …", "Producer : …" — which otherwise play as
 # if they were sung. Match the known roles only, so a real lyric with a colon
@@ -630,12 +739,13 @@ def main() -> None:
     except ValueError:
         duration = None
 
-    # Word-level first, then the two line-level sources for coverage. All three
+    # Word-level first, then the two line-level sources for coverage. All
     # are asked at once and the answers read back in priority order, so a slow
     # or dead provider only costs its own timeout instead of delaying the ones
     # behind it, and one failing never stops the others being heard.
     providers = (
         ("amll", lambda: (fetch_amll(spotify_id), RIGHT)),
+        ("lrcmux", lambda: fetch_lrcmux(title, artist, album, duration)),
         ("lrclib", lambda: find_lyrics(title, artist, album, duration)),
         ("netease", lambda: fetch_netease(title, artist, duration)),
     )
@@ -649,6 +759,7 @@ def main() -> None:
             "source": name,
             "worded": any(line.get("words") for line in lines),
             "lines": lines,
+            "timings": TIMINGS.get(name, []),
         }, request_id)
         # The shell reads the answer when this process exits; don't linger on
         # lower-priority lookups nobody needs any more.

@@ -121,7 +121,7 @@ FolioScene {
                     // Its own word can't be in the colour of the side it is on.
                     sungWord: line.onBright && modelData.key ? Object.assign({}, modelData, { key: false }) : modelData
                     tone: scene.paper
-                    opacity: Math.max(scene.faint(0.16), Math.min(1, scene.faint(0.16) + (1 - scene.faint(0.16)) * t))
+                    opacity: !scene ? 0 : Math.max(scene.faint(0.16), Math.min(1, scene.faint(0.16) + (1 - scene.faint(0.16)) * t))
                     scale: 0.9 + 0.1 * t
                 }
             }

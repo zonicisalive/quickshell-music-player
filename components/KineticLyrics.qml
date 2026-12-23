@@ -253,19 +253,53 @@ Item {
         return kin.pos > last.t + last.d + 4 && next - kin.pos > 2;
     }
 
+    // Words a second across a line; 0 for a line too short to hurry anybody.
+    function paceAt(lineIndex: int): real {
+        const list = kin.wordsFor(lineIndex);
+        if (list.length < 3)
+            return 0;
+        const last = list[list.length - 1];
+        return list.length / Math.max(0.3, last.t + last.d - list[0].t);
+    }
+
+    // A line clears the stage before the next one is sung, in whatever room the
+    // singer leaves between them, so the two are never read through each other.
+    // It goes no sooner than its own way out takes, so the stage isn't left empty.
+    property real exitNeed: 0.4
+    readonly property real exitRoom: {
+        const lines = LyricsService.lyricsLines;
+        const i = kin.index;
+        const words = kin.wordsFor(i);
+        if (words.length === 0 || i + 1 >= lines.length)
+            return 0.4;
+        const last = words[words.length - 1];
+        return Math.max(0.14, Math.min(kin.exitNeed, lines[i + 1].time - last.t - last.d));
+    }
+    readonly property bool over: {
+        const lines = LyricsService.lyricsLines;
+        const i = kin.index;
+        return i >= 0 && i + 1 < lines.length && kin.pos >= lines[i + 1].time - kin.exitRoom;
+    }
+
     // One place decides what is on stage, so an index change and a pause
     // starting or ending at the same moment can't create the line twice.
     function sync(): void {
-        const want = kin.resting ? -1 : kin.index;
+        const want = kin.resting || kin.over ? -1 : kin.index;
         if (kin.front && !kin.front.leaving && kin.front.lineIndex === want)
             return;
         if (kin.front)
             kin.front.leave();
         kin.front = want >= 0 ? slotComponent.createObject(stage, { lineIndex: want }) : null;
+        Qt.callLater(kin.measureExit);
+    }
+    function measureExit(): void {
+        if (kin.front && !kin.front.leaving)
+            kin.exitNeed = Math.min(0.5, kin.front.fullExit / 1000);
     }
 
     onIndexChanged: kin.sync()
     onRestingChanged: kin.sync()
+    onOverChanged: kin.sync()
     Component.onCompleted: kin.sync()
 
     // ── Rest note ────────────────────────────────────────────────────────
@@ -344,7 +378,13 @@ Item {
             const room = Math.min((kin.width - 2 * camera.shake - 8) / w, (kin.height - 2 * camera.shake - 8) / h);
             return Math.max(0, room - 1);
         }
-        scale: 1 + Math.min(camera.headroom,
+        // Lines differ in how much room they leave; the shot eases between them.
+        property real reach: camera.headroom
+        Behavior on reach {
+            enabled: kin.filmed
+            NumberAnimation { duration: 300; easing.type: Easing.OutCubic }
+        }
+        scale: 1 + Math.min(camera.reach,
             (kin.cam?.push ?? 0) * camera.drift + (kin.cam?.punch ?? 0) * kin.kick)
         transform: Translate {
             x: kin.kick * (kin.cam?.shake ?? 0) * Math.cos(kin.jolt)
@@ -371,11 +411,16 @@ Item {
             // on its own row and bigger — "Make you / Forget", "BUT I'M / COMPLETE".
             readonly property var accent: slot.look.accent ?? null
             readonly property var rawWords: kin.wordsFor(slot.lineIndex)
+            // Fast lines are for reading: every word is up from the start, faint
+            // until it is sung, set in one face and landed in one short move.
+            readonly property real pace: kin.paceAt(slot.lineIndex)
+            readonly property bool hurried: slot.letters && slot.pace >= 3.8
+            readonly property bool readAhead: slot.letters && slot.pace >= 3
             // The word the singer leans on: the longest-held one, ignoring little
             // words, so the accent lands where the voice does rather than at random.
             readonly property int heroIndex: {
                 const list = slot.rawWords;
-                if (!slot.accent || list.length < 2)
+                if (!slot.accent || list.length < 2 || slot.hurried)
                     return -1;
                 let best = -1;
                 let bestScore = -1;
@@ -394,7 +439,9 @@ Item {
                 return best;
             }
             readonly property var words: slot.rawWords.map((word, i) =>
-                ({ t: word.t, d: word.d, text: word.text, hero: i === slot.heroIndex, i: i }))
+                ({ t: word.t, d: word.d, text: word.text, hero: i === slot.heroIndex, i: i,
+                    // Seconds until the next word is sung.
+                    gap: i + 1 < slot.rawWords.length ? slot.rawWords[i + 1].t - word.t : word.d }))
 
             // Style for a word: the look's own, or the accent's for the hero.
             function part(hero: bool): var {
@@ -409,7 +456,9 @@ Item {
             readonly property bool upper: slot.look.uppercase ?? false
             readonly property color ink: kin.host.styleColor(slot.look.color ?? "#ffffff")
             readonly property var glow: slot.look.glow ?? null
-            readonly property string enter: slot.look.enter ?? "pop"
+            readonly property string enter: slot.hurried
+                ? ["quickPop", "quickRise", "quickLean"][Math.max(0, slot.lineIndex) % 3]
+                : (slot.look.enter ?? "pop")
             // "Mixed" transitions (Reel setting) draw each line's exit and cut-in
             // from the whole pool, keyed on the line so a replay matches.
             readonly property bool mixed: !!kin.cam
@@ -418,13 +467,15 @@ Item {
                 const v = Math.sin((slot.lineIndex + 1) * 91.17 + salt * 13.7) * 43758.5453;
                 return pool[Math.floor((v - Math.floor(v)) * pool.length)];
             }
-            readonly property string exit: slot.mixed && slot.letters
+            readonly property string exit: slot.hurried
+                ? ["blur", "lift", "whip"][Math.max(0, slot.lineIndex) % 3]
+                : slot.mixed && slot.letters
                 ? slot.pick(kin.exitPool, 1) : (slot.look.exit ?? "fade")
             // How the whole line arrives, on top of its letters landing:
             //   wipe  revealed left to right      iris  opens from the middle
             //   push  slides in from the right    zoomIn  pulls back into focus
             //   tilt  tips up from lying flat     drop  falls into place
-            readonly property string cut: slot.mixed && slot.letters
+            readonly property string cut: slot.hurried ? "none" : slot.mixed && slot.letters
                 ? slot.pick(kin.cutPool, 2) : (slot.look.cut ?? "none")
             property real enterT: slot.cut === "none" ? 1 : 0
             NumberAnimation on enterT {
@@ -439,7 +490,7 @@ Item {
             readonly property bool stagger: slot.look.layout === "stagger"
             // Follow-cam: the line is set bigger than the frame and the camera
             // pans to each word as it lands.
-            readonly property bool follow: slot.look.follow ?? false
+            readonly property bool follow: (slot.look.follow ?? false) && !slot.hurried
             // The word the camera is on: the latest one to land, or the first
             // word before any has, so the shot opens already locked on. Worked
             // out from the playback time, so seeks and fast lines stay locked.
@@ -447,11 +498,14 @@ Item {
                 const list = slot.words;
                 let found = 0;
                 for (let i = 0; i < list.length; i++) {
-                    if (kin.pos >= list[i].t - 0.03)
+                    if (kin.pos >= list[i].t - 0.12)
                         found = i;
                 }
                 return found;
             }
+            // The camera is there before the next word is.
+            readonly property int panTime: Math.max(200, Math.min(520,
+                (slot.words[slot.focusIndex]?.gap ?? 1) * 900))
             // Set by the word in focus (see the word delegate).
             property Item focusItem: null
             // Where in the line the camera is looking, in the line's coordinates.
@@ -551,7 +605,7 @@ Item {
                 let inkHeight = 0;
                 for (let attempt = 0; attempt < 30; attempt++) {
                     const k = size / base;
-                    const gap = size * 0.28;
+                    const gap = size * 0.32;
                     rows = [];
                     let row = [];
                     let used = 0;
@@ -606,10 +660,13 @@ Item {
             }
             readonly property real fontSize: slot.layout.size
             readonly property var rows: slot.layout.rows
-            readonly property real gap: Math.round(slot.fontSize * 0.28)
+            readonly property real gap: Math.round(slot.fontSize * 0.32)
 
             function leave(): void {
+                if (slot.leaving)
+                    return;
                 slot.leaving = true;
+                slot.exitLimit = kin.exitRoom * 1000 + 30;
                 if (!Appearance.animationsEnabled) {
                     slot.destroy();
                     return;
@@ -627,7 +684,9 @@ Item {
             //   blur     it sinks out of focus
             //   shatter  letters blow apart
             //   whip     whip-pan off the left of frame
-            readonly property int exitDuration: slot.exit === "through" ? 360
+            property real exitLimit: 1000
+            readonly property int exitDuration: Math.min(slot.exitLimit, slot.fullExit)
+            readonly property int fullExit: slot.exit === "through" ? 360
                 : slot.exit === "shatter" ? 460
                 : slot.exit === "fall" ? 560
                 : slot.exit === "split" ? 400
@@ -707,13 +766,13 @@ Item {
                 id: glitchAnimation
                 onFinished: slot.destroy()
                 PropertyAction { target: slotShift; property: "x"; value: kin.width * 0.025 }
-                PropertyAction { target: slot; property: "opacity"; value: 0.35 }
+                PropertyAction { target: slot; property: "opacity"; value: 0.55 }
                 PauseAnimation { duration: 45 }
                 PropertyAction { target: slotShift; property: "x"; value: -kin.width * 0.04 }
                 PropertyAction { target: slot; property: "opacity"; value: 0.9 }
                 PauseAnimation { duration: 40 }
                 PropertyAction { target: slotShift; property: "x"; value: kin.width * 0.012 }
-                PropertyAction { target: slot; property: "opacity"; value: 0.15 }
+                PropertyAction { target: slot; property: "opacity"; value: 0.4 }
                 PauseAnimation { duration: 55 }
                 PropertyAction { target: slotShift; property: "x"; value: -kin.width * 0.008 }
                 PropertyAction { target: slot; property: "opacity"; value: 0.6 }
@@ -825,7 +884,7 @@ Item {
                 y: Math.max(0, Math.min(kin.height - height, cy - height / 2))
                 horizontalRadius: width / 2
                 verticalRadius: height / 2
-                opacity: 0.18 + kin.kick * 0.06 + kin.beatPulse * 0.12
+                opacity: 0.12 + kin.kick * 0.06 + kin.beatPulse * 0.12
                 gradient: Gradient {
                     GradientStop {
                         position: 0.0
@@ -847,11 +906,11 @@ Item {
                 y: kin.height / 2 - slot.focusPoint.y
                 Behavior on x {
                     enabled: slot.follow && Appearance.animationsEnabled
-                    NumberAnimation { duration: 520; easing.type: Easing.OutCubic }
+                    NumberAnimation { duration: slot.panTime; easing.type: Easing.OutCubic }
                 }
                 Behavior on y {
                     enabled: slot.follow && Appearance.animationsEnabled
-                    NumberAnimation { duration: 520; easing.type: Easing.OutCubic }
+                    NumberAnimation { duration: slot.panTime; easing.type: Easing.OutCubic }
                 }
 
                 Repeater {
@@ -875,7 +934,7 @@ Item {
                                 required property var modelData
 
                                 // A word stays up once sung; seeking back hides it again.
-                                readonly property bool shown: kin.pos >= word.modelData.t - 0.03
+                                readonly property bool shown: kin.pos >= word.modelData.t - word.lead
                                     || slot.lineIndex < LyricsService.activeIndex
                                 readonly property bool singing: kin.pos >= word.modelData.t
                                     && kin.pos < word.modelData.t + word.modelData.d
@@ -883,11 +942,11 @@ Item {
                                 readonly property bool held: word.modelData.d >= 0.6
                                 readonly property bool hero: !!word.modelData.hero
                                 readonly property var style: slot.part(word.hero)
-                                readonly property string enter: word.style.enter ?? slot.enter
+                                readonly property string enter: slot.hurried ? slot.enter : (word.style.enter ?? slot.enter)
                                 readonly property var glowStyle: word.style.glow ?? null
 
-                                implicitWidth: slot.letters ? letterRow.implicitWidth : label.implicitWidth
-                                implicitHeight: slot.letters ? letterRow.implicitHeight : label.implicitHeight
+                                implicitWidth: slot.letters ? letterRow.implicitWidth - 2 * letterRow.padding : label.implicitWidth
+                                implicitHeight: slot.letters ? letterRow.implicitHeight - 2 * letterRow.padding : label.implicitHeight
                                 width: implicitWidth
                                 height: implicitHeight
                                 transformOrigin: Item.Bottom
@@ -903,8 +962,10 @@ Item {
 
                                 // Letter-built words animate their letters, so the word itself
                                 // only keeps the held-note swell and the accent's tilt.
-                                opacity: word.shown || slot.letters ? 1 : 0
-                                scale: word.shown ? (word.singing && word.held ? 1.1 : 1.0)
+                                // Behind the follow-cam, words that are done step back.
+                                opacity: slot.follow && word.modelData.i < slot.focusIndex - 1 ? 0.4
+                                    : word.shown || slot.letters ? 1 : 0
+                                scale: word.shown ? (word.singing && word.held ? 1.06 : 1.0)
                                     : slot.letters ? 1.0 : word.startScale
                                 rotation: word.shown || slot.letters ? word.restRotation : word.startRotation
                                 transform: [
@@ -962,6 +1023,16 @@ Item {
                                 }
 
                                 readonly property var motion: kin.letterMotion(word.enter)
+                                // The whole landing, letters and all, takes no longer than the
+                                // word has before the next one, and starts a little ahead of
+                                // the voice so the word is there to be read as it is sung.
+                                readonly property real fullLanding: word.motion.dur + (word.motion.scatterDelay ?? 0)
+                                    + word.motion.stagger * Math.max(0, (word.modelData.text ?? "").length - 1)
+                                readonly property real rate: Math.min(1,
+                                    Math.max(170, word.modelData.gap * 1000) / Math.max(1, word.fullLanding))
+                                readonly property real landing: word.fullLanding * word.rate
+                                readonly property real lead: slot.letters ? Math.min(0.16, word.landing * 0.00045) : 0.03
+                                readonly property bool landed: kin.pos >= word.modelData.t - word.lead + word.landing / 1000
                                 readonly property real em: slot.fontSize * (word.hero ? slot.heroScale : 1.0)
                                 readonly property color ink: kin.host.styleColor(word.style.color ?? "#ffffff")
                                 readonly property color highlight: kin.host.styleColor(word.style.highlight
@@ -970,26 +1041,71 @@ Item {
                                 property real focusBlur: slot.letters && word.motion.blur && !word.shown ? 1 : 0
                                 Behavior on focusBlur {
                                     enabled: Appearance.animationsEnabled
-                                    NumberAnimation { duration: 520; easing.type: Easing.OutCubic }
+                                    NumberAnimation { duration: Math.min(520, word.landing); easing.type: Easing.OutCubic }
+                                }
+
+                                // The words still to come on a fast line.
+                                Row {
+                                    visible: opacity > 0.01
+                                    opacity: slot.readAhead && !word.shown ? 0.3 : 0
+                                    Behavior on opacity {
+                                        enabled: Appearance.animationsEnabled
+                                        NumberAnimation { duration: 90 }
+                                    }
+                                    Repeater {
+                                        model: slot.readAhead ? letterRow.chars : []
+                                        delegate: Text {
+                                            required property string modelData
+                                            text: modelData
+                                            renderType: Text.QtRendering
+                                            font.family: word.hero ? slot.heroFont : slot.fontFamily
+                                            font.pixelSize: Math.round(word.em)
+                                            font.capitalization: (word.hero ? slot.heroUpper : slot.upper) ? Font.AllUppercase : Font.MixedCase
+                                            color: word.ink
+                                        }
+                                    }
+                                }
+
+                                // Light around the word being sung, and it only. Drawn
+                                // behind the letters, which stay sharp.
+                                property real shine: word.glowStyle && word.singing && word.landed && !slot.leaving ? 1 : 0
+                                Behavior on shine {
+                                    enabled: Appearance.animationsEnabled
+                                    NumberAnimation { duration: 260; easing.type: Easing.OutCubic }
+                                }
+                                Loader {
+                                    active: slot.letters && Appearance.effectsEnabled && word.shine > 0.01
+                                    x: letterRow.x
+                                    y: letterRow.y
+                                    width: letterRow.width
+                                    height: letterRow.height
+                                    sourceComponent: MultiEffect {
+                                        source: letterRow
+                                        blurMax: 48
+                                        shadowEnabled: true
+                                        shadowColor: kin.host.styleColor(word.glowStyle?.color ?? "theme")
+                                        shadowOpacity: 0.6 * word.shine
+                                        shadowBlur: 1
+                                        shadowHorizontalOffset: 0
+                                        shadowVerticalOffset: 0
+                                    }
                                 }
 
                                 Row {
                                     id: letterRow
                                     visible: slot.letters
+                                    // Room for letters on their way in, which a blur would
+                                    // otherwise cut off at the edge of the word.
+                                    padding: Math.round(word.em * 0.4)
+                                    x: -padding
+                                    y: -padding
                                     readonly property var chars: slot.letters ? Array.from(word.modelData.text ?? "") : []
 
-                                    layer.enabled: slot.letters && Appearance.effectsEnabled
-                                        && (!!word.glowStyle || word.focusBlur > 0.01)
+                                    layer.enabled: slot.letters && Appearance.effectsEnabled && word.focusBlur > 0.01
                                     layer.effect: MultiEffect {
-                                        blurEnabled: word.focusBlur > 0.01
+                                        blurEnabled: true
                                         blur: word.focusBlur
                                         blurMax: 40
-                                        shadowEnabled: !!word.glowStyle
-                                        shadowColor: kin.host.styleColor(word.glowStyle?.color ?? "theme")
-                                        shadowBlur: Math.min(1, (word.glowStyle?.radius ?? 12) / 18)
-                                        shadowHorizontalOffset: 0
-                                        shadowVerticalOffset: 0
-                                        shadowScale: 1.03
                                     }
 
                                     Repeater {
@@ -1052,7 +1168,7 @@ Item {
                                                 ? Math.max(0, Math.min(1, (0.2 + (letter.nx + 0.5) * 0.8 - slot.exitT) * 6)) : 1
                                             // "strobe" flickers the letter on and off while it lands.
                                             readonly property real strobe: word.motion.strobe && letter.p < 1
-                                                ? (Math.floor(letter.p * 10) % 2 === 0 ? 0.12 : 1) : 1
+                                                ? (Math.floor(letter.p * 6) % 2 === 0 ? 0.45 : 1) : 1
                                             // "scramble" flips through random characters before it settles,
                                             // and "scrambleOut" does it in reverse on the way out.
                                             readonly property bool scrambling: (word.motion.scramble && letter.p > 0 && letter.p < 0.98)
@@ -1138,12 +1254,12 @@ Item {
                                                 id: letterIn
                                                 // "rain" lands its letters in a scattered order.
                                                 PauseAnimation {
-                                                    duration: letter.index * word.motion.stagger
-                                                        + (letter.nx + 0.5) * (word.motion.scatterDelay ?? 0)
+                                                    duration: (letter.index * word.motion.stagger
+                                                        + (letter.nx + 0.5) * (word.motion.scatterDelay ?? 0)) * word.rate
                                                 }
                                                 NumberAnimation {
                                                     target: letter; property: "p"; to: 1
-                                                    duration: word.motion.dur
+                                                    duration: word.motion.dur * word.rate
                                                     easing.type: kin.easingFor(word.motion.ease)
                                                     easing.overshoot: 1.7
                                                 }

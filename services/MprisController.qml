@@ -989,18 +989,16 @@ Singleton {
 		return bestScore >= 12 ? best : null;
 	}
 
-	readonly property var activePlayerStreamNode: root.streamNodeForPlayer(root.activePlayer)
-	PwObjectTracker { objects: root.activePlayerStreamNode ? [root.activePlayerStreamNode] : [] }
+	// Per-app volume used to come from the player's PipeWire stream node via PwObjectTracker.
+	// Quickshell segfaults (status=11/SEGV) when one of those nodes disappears while tracked —
+	// Spotify rebuilds its stream on track changes, logs "Pipewire error ... no global ... any
+	// more", and the process dies. MPRIS volume is stable; Spotify, Firefox and mpv expose it.
 	readonly property real volume: {
 		if (root.isYtMusicActive && YtMusic.currentVideoId)
 			return YtMusic.getVolume();
-		const nodeVolume = root.activePlayerStreamNode?.audio?.volume;
-		if (nodeVolume !== undefined && nodeVolume !== null)
-			return Math.max(0, Math.min(1, nodeVolume));
 		return Math.max(0, Math.min(1, root.activePlayer?.volume ?? 0));
 	}
 	readonly property bool canChangeVolume: (root.isYtMusicActive && YtMusic.currentVideoId)
-		|| !!root.activePlayerStreamNode?.audio
 		|| !!(root.activePlayer && root.activePlayer.volumeSupported && root.activePlayer.canControl);
 
 	function getVolume(): real {
@@ -1011,14 +1009,6 @@ Singleton {
 		const clamped = Math.max(0, Math.min(1, vol));
 		if (root.isYtMusicActive && YtMusic.currentVideoId) {
 			YtMusic.setVolume(clamped);
-			return;
-		}
-		const node = root.activePlayerStreamNode;
-		if (node?.audio) {
-			node.audio.volume = clamped;
-			const nodeId = Number(node.id ?? 0);
-			if (Number.isFinite(nodeId) && nodeId > 0)
-				Quickshell.execDetached(["wpctl", "set-volume", String(nodeId), String(clamped)]);
 			return;
 		}
 		if (root.activePlayer && root.activePlayer.volumeSupported && root.activePlayer.canControl)

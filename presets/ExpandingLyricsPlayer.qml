@@ -204,6 +204,11 @@ Item {
                     anchors.centerIn: parent
                     spacing: 2
 
+                    PlayerVolume {
+                        size: 32
+                        ink: root.ink
+                        paper: root.paper
+                    }
                     PlayerIconButton {
                         size: 32
                         glyph: lyricSheet.style?.icon ?? "palette"
@@ -405,9 +410,27 @@ Item {
                 }
             }
 
+            PlayerVolume {
+                id: volume
+                visible: !root.lyricsExpanded && MprisController.canChangeVolume
+                z: 1
+                size: 34
+                ink: root.ink
+                paper: root.paper
+                fill: root.accent
+                // The level comes out over the two buttons beside it, or, next to
+                // only one, over the gap on its other side.
+                toRight: root.canHaveLyrics
+                reach: 72
+                x: toRight ? sideButtons.x - size : sideButtons.x - width
+                anchors.verticalCenter: transport.verticalCenter
+            }
             Row {
+                id: sideButtons
                 visible: !root.lyricsExpanded
                 spacing: 2
+                opacity: volume.visible && volume.toRight ? 1 - volume.open : 1
+                enabled: opacity > 0.5
                 anchors { right: parent.right; rightMargin: 12; verticalCenter: transport.verticalCenter }
 
                 PlayerIconButton {

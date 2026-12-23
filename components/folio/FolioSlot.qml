@@ -41,7 +41,9 @@ Item {
         NumberAnimation { target: slot; property: "veil"; to: 1; duration: 140 }
     }
 
-    opacity: veil * (1 + (farAlpha - 1) * Math.min(1, off * 1.25))
+    // What FolioCross leaves to be seen of it.
+    property real shown: 1
+    opacity: shown * veil * (1 + (farAlpha - 1) * Math.min(1, off * 1.25))
     transform: [
         Scale {
             origin.x: slot.width / 2; origin.y: slot.height / 2
@@ -72,16 +74,54 @@ Item {
         onFinished: if (run.remove) slot.destroy()
     }
 
+    // Where the scene is to be seen, if not everywhere, in the page's pixels: a box
+    // w by h turned by `angle` about the middle of its left side, x, y. FolioCross
+    // cuts a scene off at the crease with it.
+    property var cut: null
+    // The way there of a scene that isn't `spatial`: a matrix for the whole sheet.
+    property var sheet: null
+
     Item {
-        id: body
-        anchors.fill: parent
+        id: frame
+        x: slot.cut ? slot.width / 2 + (slot.cut.x - slot.width / 2) / slot.size : 0
+        y: slot.cut ? slot.height / 2 + (slot.cut.y - slot.height / 2) / slot.size : 0
+        width: slot.width
+        height: slot.height
+        transformOrigin: Item.TopLeft
+        rotation: slot.cut?.angle ?? 0
+        Item {
+            id: cutter
+            y: slot.cut ? -height / 2 : 0
+            width: slot.cut ? slot.cut.w : slot.width
+            height: slot.cut ? slot.cut.h : slot.height
+            clip: slot.cut !== null
+            Item {
+                // Undoes the two above.
+                y: -cutter.y
+                transformOrigin: Item.TopLeft
+                rotation: -frame.rotation
+                Item {
+                    id: body
+                    x: -frame.x
+                    y: -frame.y
+                    width: slot.width
+                    height: slot.height
+                    transform: Matrix4x4 {
+                        matrix: {
+                            const m = slot.sheet;
+                            return m ? Qt.matrix4x4(m[0], m[1], 0, m[3], m[4], m[5], 0, m[7], 0, 0, 1, 0, m[12], m[13], 0, m[15]) : Qt.matrix4x4();
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // ── Motion blur ──────────────────────────────────────────────────────
     // The scene is drawn as usual and only goes through the blur while it is
     // moving fast, from how far it got since the last frame.
     readonly property var scene: body.children[0] ?? null
-    readonly property bool moving: slot.page.blurring && (run.running || slot.page.punch > 0.02 || (slot.scene?.sweeps ?? false))
+    readonly property bool moving: slot.page.blurring && !slot.sheet && (run.running || slot.page.punch > 0.02 || (slot.scene?.sweeps ?? false))
     onMovingChanged: {
         watch.lastOff = slot.off;
         watch.lastPunch = slot.page.punch;
