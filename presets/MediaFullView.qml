@@ -63,6 +63,9 @@ Scope {
             exclusionMode: ExclusionMode.Ignore
             exclusiveZone: 0
             color: "transparent"
+            // Nothing shows through once it is up. Told so from the start, the compositor
+            // needn't draw the desktop under it, at the price of opening from black.
+            surfaceFormat.opaque: LyricsService.weak
             WlrLayershell.namespace: "quickshell:mediaFullView"
             WlrLayershell.layer: WlrLayer.Overlay
             WlrLayershell.keyboardFocus: GlobalStates.mediaFullViewOpen
@@ -124,6 +127,8 @@ Scope {
             readonly property bool pageFull: kineticFull && lyricsProfile?.mode === "page"
             property color pagePaper: fullStage.item?.pagePaper ?? "transparent"
             Behavior on pagePaper { enabled: Appearance.animationsEnabled; ColorAnimation { duration: 820; easing.type: Easing.InOutSine } }
+            // The page hides whatever is under it.
+            readonly property bool underPage: pageFull && fullStage.opacity === 1 && curtain.shown === 1
             // Side-by-side needs the room; narrow outputs keep the art alone.
             readonly property bool wide: width >= 1100
             readonly property bool sheetShown: wide && lyricsShown && !kineticStyle && lyricsAvailable
@@ -271,50 +276,51 @@ Scope {
                     }
                 }
 
-                // Blurred artwork backdrop
-                PlayerBackdrop {
-                    id: backdrop
+                // Blurred artwork, and a scrim over it, darkest at the edges so the centre
+                // reads as a stage. They hardly ever change, so they are kept as one
+                // picture, small since nothing in it is sharp: worked out anew for every
+                // frame over the whole screen they cost more than the lyrics.
+                Item {
                     anchors.fill: parent
-                    source: playerBase.displayedArtFilePath
-                    pixels: 480
-                    // A touch of drift keeps the still frame from feeling frozen.
-                    scale: root.presented ? 1.08 : 1.14
+                    visible: !fullViewRoot.underPage
                     opacity: root.presented ? 1 : 0
+                    layer.enabled: true
+                    layer.smooth: true
+                    layer.textureSize: Qt.size(Math.ceil(width / 4), Math.ceil(height / 4))
 
-                    Behavior on scale {
-                        enabled: Appearance.animationsEnabled
-                        NumberAnimation { duration: 1200; easing.type: Easing.OutCubic }
-                    }
                     Behavior on opacity {
                         enabled: Appearance.animationsEnabled
                         NumberAnimation { duration: 260; easing.type: Easing.OutCubic }
                     }
 
-                    // Measured: the blurred layer is cached, so it costs ~8MB and
-                    // no measurable CPU while the view sits still. Left as a real
-                    // blur rather than a cheap upscale.
-                    layer.enabled: Appearance.effectsEnabled
-                    layer.effect: MultiEffect {
-                        source: backdrop
-                        anchors.fill: source
-                        saturation: 0.35
-                        blurEnabled: true
-                        blurMax: 64
-                        blur: 1
+                    PlayerBackdrop {
+                        id: backdrop
+                        anchors.fill: parent
+                        source: playerBase.displayedArtFilePath
+                        pixels: 480
+                        // A touch of drift keeps the still frame from feeling frozen.
+                        scale: root.presented ? 1.08 : 1.14
+
+                        Behavior on scale {
+                            enabled: Appearance.animationsEnabled
+                            NumberAnimation { duration: 1200; easing.type: Easing.OutCubic }
+                        }
+
+                        layer.enabled: Appearance.effectsEnabled
+                        layer.effect: MultiEffect {
+                            source: backdrop
+                            anchors.fill: source
+                            saturation: 0.35
+                            blurEnabled: true
+                            blurMax: 64
+                            blur: 1
+                        }
                     }
-                }
 
-                // Scrim, darkest at the edges so the centre reads as a stage.
-                Rectangle {
-                    anchors.fill: parent
-                    opacity: root.presented ? 1 : 0
-                    color: Qt.rgba(0, 0, 0, playerBase.displayedArtFilePath !== "" ? 0.62 : 0.88)
-
-                    Behavior on opacity {
-                        enabled: Appearance.animationsEnabled
-                        NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+                    Rectangle {
+                        anchors.fill: parent
+                        color: Qt.rgba(0, 0, 0, playerBase.displayedArtFilePath !== "" ? 0.62 : 0.88)
                     }
-
                     Rectangle {
                         anchors.fill: parent
                         gradient: Gradient {

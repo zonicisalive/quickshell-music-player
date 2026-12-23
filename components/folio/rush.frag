@@ -13,9 +13,21 @@ layout(std140, binding = 0) uniform buf {
     float run;
     float seed;
 };
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+// Without a sine, which older graphics chips are slow at.
+float hash(vec2 p) {
+    vec3 q = fract(p.xyx * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
 void main() {
     vec2 p = qt_TexCoord0 * size - middle;
+    // Clear round the words: nothing to work out there.
+    vec2 q = abs(p / clear);
+    float open_ = smoothstep(0.96, 1.2, pow(pow(q.x, 5.0) + pow(q.y, 5.0), 0.2));
+    if (open_ <= 0.0) {
+        fragColor = vec4(0.0);
+        return;
+    }
     float r = length(p), reach = length(size) * 0.5;
     float turn = atan(p.y, p.x) / 6.2831853 + 0.5;
     float shown = 0.0;
@@ -34,8 +46,6 @@ void main() {
         float half_ = max(0.6, r / reach * size.y * 0.007 * (0.5 + hash(id + 2.2)));
         shown = max(shown, along * (1.0 - smoothstep(half_ - 0.6, half_ + 0.6, off)));
     }
-    vec2 q = abs(p / clear);
-    float away = pow(pow(q.x, 5.0) + pow(q.y, 5.0), 0.2);
-    shown *= smoothstep(0.96, 1.2, away);
+    shown *= open_;
     fragColor = vec4(ink.rgb, 1.0) * ink.a * shown * 0.75 * qt_Opacity;
 }

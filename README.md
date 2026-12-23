@@ -118,7 +118,7 @@ Settings live in `common/Config.qml`, under `media`:
 | `folioCamera` | `"off"`, `"subtle"`, `"normal"`, `"strong"` | How much the page moves |
 | `folioBeats` | `"off"`, `"light"`, `"strong"` | How hard Folio reacts to the beat |
 | `folioFollow`, `folioJoins`, `folioInterludes`, `folioActing`, `folioAccent`, `folioGrain`, `folioBlur` | `true`, `false` | Parts of Folio to switch off; `common/Config.qml` says what each does |
-| `folioLight` | `"auto"`, `"on"`, `"off"` | Performance mode for slow computers: 30 steps a second, no motion blur and less trimming. `"auto"` turns it on once the page is seen not to keep up |
+| `folioLight` | `"auto"`, `"on"`, `"off"` | Performance mode for slow computers: 30 steps a second, no motion blur and less trimming. `"auto"` turns it on from the start on processors with four threads or fewer, and elsewhere within seconds of the page not keeping up |
 | `reelCamera` | `"off"`, `"subtle"`, `"normal"`, `"strong"` | How much the Reel camera pushes and punches |
 | `reelBeats` | `"off"`, `"light"`, `"strong"` | How hard Reel reacts to the beat |
 | `reelTransitions` | `"look"`, `"mixed"` | Each look's own transitions, or a different entrance and exit every line |
@@ -129,7 +129,7 @@ Folio scene ids are in `components/folio/folio.js` and `components/folio/kit.js`
 
 ### Slow computers
 
-`folioLight` is `"auto"` to begin with. If playback still isn't smooth, set these in `common/Config.qml`:
+`folioLight` is `"auto"` to begin with: performance mode is on from the start on processors with four threads or fewer, such as a laptop i3. If it still can't keep up, the page is also drawn at two thirds of its size and without grain. If playback still isn't smooth, set these in `common/Config.qml`:
 
 - `folioLight: "on"` for performance mode from the start.
 - `folioBeats: "off"` and `folioFollow: false` so that Folio doesn't react to the sound.

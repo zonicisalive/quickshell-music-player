@@ -2,8 +2,6 @@
 
 .import "kit.js" as Kit
 
-// What has been found out since the shell began, for every page.
-var found = { slow: false };
 
 // Folio's brains, kept free of QML so they can be tested on their own: reading
 // a song's structure out of its timed lyrics, and fitting words into a box.

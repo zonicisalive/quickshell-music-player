@@ -19,7 +19,12 @@ layout(std140, binding = 0) uniform buf {
 };
 layout(binding = 1) uniform sampler2D source;
 
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+// Without a sine, which older graphics chips are slow at.
+float hash(vec2 p) {
+    vec3 q = fract(p.xyx * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
 float noise(vec2 p) {
     vec2 i = floor(p), f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
@@ -86,9 +91,10 @@ void main() {
     } else if (mode == 8) {     // bleed
         float wide = em * 0.05 * (0.25 + min(1.2, a));
         vec4 sum = at(p) * 2.0;
+        float rough = noise(p / em * 9.0);
         for (int i = 0; i < 8; i++) {
             float t = float(i) * 0.7853982;
-            sum += at(p + vec2(cos(t), sin(t)) * wide * (0.6 + 0.8 * noise(p / em * 9.0 + float(i))));
+            sum += at(p + vec2(cos(t), sin(t)) * wide * (0.6 + 0.8 * fract(rough * 2.0 + float(i) * 0.381966)));
         }
         sum /= 10.0;
         float edge = 0.5 - 0.32 * min(1.0, a) * (0.4 + noise(p / em * 14.0));

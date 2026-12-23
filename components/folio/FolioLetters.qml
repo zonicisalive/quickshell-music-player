@@ -143,7 +143,10 @@ FolioScene {
                     // To be read ahead when it goes fast, and lit as it is sung.
                     const dim = scene.steady && !word.lit ? 0.42 : 0;
                     for (let j = 0; j < count; j++) {
-                        const letter = letters.itemAt(j), cell = cells[j], w = letter.width, half = w / 2;
+                        const letter = letters.itemAt(j);
+                        if (!letter)
+                            return;
+                        const cell = cells[j], w = letter.width, half = w / 2;
                         const u = Math.max(0, Math.min(1, p * (1 + spread) - spread * cell.turn));
                         const k = u >= 1 ? 0 : (1 - scene.eased(u)) * still;
                         // The blow of the words sung, letter after letter.

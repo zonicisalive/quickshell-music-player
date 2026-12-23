@@ -48,6 +48,58 @@ Singleton {
         root.subscribers = Math.max(0, root.subscribers - 1);
     }
 
+    // ── Slow computers ───────────────────────────────────────────────────
+    // How far the moving lyrics go to spare the computer: 0 not at all, 1 performance
+    // mode (30 steps a second, no blur, less trimming), 2 drawn at two thirds of the
+    // size as well. By itself, unless `folioLight` says "on" or "off".
+    readonly property string lightness: Config.options?.media?.folioLight ?? "auto"
+    readonly property int lightLevel: root.lightness === "off" ? 0 : Math.max(root.lightness === "on" ? 1 : 0, root.found)
+    readonly property bool light: root.lightLevel > 0
+    // Known from the start: a processor of four threads or fewer, which comes with
+    // graphics of the same kind.
+    readonly property bool weak: root.lightness === "on" || (root.lightness === "auto" && root._threads <= 4)
+    readonly property int _threads: (online.text().trim() || "0-63").split(",").reduce((sum, part) => {
+        const ends = part.split("-").map(Number);
+        return sum + (ends[1] ?? ends[0]) - ends[0] + 1;
+    }, 0)
+    FileView { id: online; path: "/sys/devices/system/cpu/online"; blockLoading: true; printErrors: false }
+    // What was found out by watching, for as long as the shell runs.
+    property int found: root._threads <= 4 ? 1 : 0
+    property real _watched: 0
+    property real _late: 0
+    property int _misses: 0
+    property double _toldFrom: 0
+    property double _toldLast: 0
+    // Told by a view how long each of its steps took, in ms. The changes between lines
+    // are where it is seen first, in bursts, so it goes by short stretches: two in a
+    // row with a quarter of the time in late steps, or one with over half. For the
+    // second level, which can be seen, three with well over a third.
+    function clocked(took: real): void {
+        if (root.lightness === "off" || root.lightLevel > 1 || took <= 0 || took > 600)
+            return;
+        // A page that has only just come up is still being set.
+        const now = Date.now();
+        if (now - root._toldLast > 1000) {
+            root._toldFrom = now;
+            root._watched = root._late = root._misses = 0;
+        }
+        root._toldLast = now;
+        if (now - root._toldFrom < 2500)
+            return;
+        root._watched += took;
+        if (took > (root.light ? 70 : 30))
+            root._late += took;
+        if (root._watched < 3000)
+            return;
+        const late = root._late / root._watched;
+        root._misses = late > (root.light ? 0.38 : 0.25) ? root._misses + 1 : 0;
+        root._watched = root._late = 0;
+        if (root._misses < (root.light ? 3 : 2) && (root.light || late < 0.5))
+            return;
+        root._misses = 0;
+        root.found = root.lightLevel + 1;
+    }
+
     // ── Timing ───────────────────────────────────────────────────────────
     // How much later than written the lyrics are sung, as far as can be heard;
     // see scripts/lyrics/sync.py. `currentPosition` is the place in the lyrics,

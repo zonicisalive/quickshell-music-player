@@ -16,6 +16,11 @@ import "lyricsWords.js" as LyricsWords
 Item {
     id: page
     clip: true
+    // Where even that is too much, the page is drawn smaller and put on the screen
+    // larger.
+    layer.enabled: LyricsService.lightLevel > 1 && page.width > 900
+    layer.smooth: true
+    layer.textureSize: Qt.size(Math.ceil(page.width * 2 / 3), Math.ceil(page.height * 2 / 3))
 
     // PlayerLyrics, for its fonts, size setting and insets.
     required property var host
@@ -382,7 +387,7 @@ Item {
         onTriggered: ticking.step()
         function step(): void {
             const now = Date.now();
-            page.clocked(now - ticking.last);
+            LyricsService.clocked(now - ticking.last);
             const step = Math.max(0, Math.min(0.05, (now - ticking.last) / 1000)) * page.clockRate;
             ticking.last = now;
             ticking.owed += step;
@@ -725,7 +730,11 @@ Item {
         page.join(old, next, kind, want);
         page.front = { scene: next, shownLine: want, kind: kind, look: look };
     }
+    // What was put off for later may come when the page has been taken down, and with
+    // it what it is made of.
     function resync(): void {
+        if (!page.dropSpare)
+            return;
         page.sync(false);
     }
 
@@ -771,6 +780,8 @@ Item {
     property string lastTitle: ""
     property bool changing: false
     function nextSong(): void {
+        if (!page.dropSpare)
+            return;
         page.songDue = false;
         page.live = ({});
         page.dropSpare();
@@ -795,6 +806,8 @@ Item {
         Qt.callLater(page.nextSong);
     }
     function replan(): void {
+        if (!page.dropSpare)
+            return;
         if (page.songDue)
             return;
         page.live = ({});
@@ -808,6 +821,8 @@ Item {
     }
     // Set the page again from scratch, for a new size or setting.
     function rebuild(): void {
+        if (!page.dropSpare)
+            return;
         carrier.cancel();
         cross.finish();
         page.dropSpare();
@@ -960,37 +975,17 @@ Item {
     }
 
     // ── Finish ───────────────────────────────────────────────────────────
-    // For a computer that is slow: thirty steps a second instead of sixty to ninety,
-    // no blur on fast moves, and the 3D scenes without their trimmings. By itself
-    // where the page is seen not to keep up.
-    readonly property string lightness: Config.options?.media?.folioLight ?? "auto"
-    readonly property bool light: page.lightness === "on" || (page.lightness === "auto" && page.slow)
-    property bool slow: Folio.found.slow
-    // Told how long each step of the clock took, in ms. If a third of ten seconds
-    // goes by in steps that are plainly seen, twice over, the computer is slow.
-    property real watched: 0
-    property real lost: 0
-    property int misses: 0
-    function clocked(took: real): void {
-        if (page.light || page.lightness !== "auto" || took > 600)
-            return;
-        page.watched += took;
-        if (took > 38)
-            page.lost += took;
-        if (page.watched < 10000)
-            return;
-        page.misses = page.lost > page.watched / 3 ? page.misses + 1 : 0;
-        page.watched = page.lost = 0;
-        if (page.misses >= 2)
-            page.slow = Folio.found.slow = true;
-    }
+    // For a computer that is slow; see LyricsService. Thirty steps a second instead
+    // of sixty to ninety, no blur on fast moves, and the 3D scenes without their
+    // trimmings.
+    readonly property bool light: LyricsService.light
     readonly property bool blurring: Appearance.animationsEnabled && !page.light && page.cameraStrength > 0
         && (Config.options?.media?.folioBlur ?? true)
 
     // Grain over everything, so ink and paper look printed on the same sheet.
     ShaderEffect {
         anchors.fill: parent
-        visible: Config.options?.media?.folioGrain ?? true
+        visible: (Config.options?.media?.folioGrain ?? true) && LyricsService.lightLevel < 2
         fragmentShader: "folio/grain.qsb"
         property size size: Qt.size(width, height)
         property real speck: Math.max(1, Math.min(width, height) / 620)

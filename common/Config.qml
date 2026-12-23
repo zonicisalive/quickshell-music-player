@@ -51,7 +51,8 @@ Singleton {
             folioGrain: true,
             folioBlur: true,
             // Performance mode, for slow computers: 30 steps a second, no blur, less
-            // trimming. "auto" (once it is seen not to keep up) | "on" | "off"
+            // trimming. "auto" (from the start with four processor threads or fewer,
+            // else once it is seen not to keep up) | "on" | "off"
             folioLight: "auto"
         },
         // The standalone runs cava in mono, lowest bands first.

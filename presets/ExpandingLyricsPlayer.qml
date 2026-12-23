@@ -27,7 +27,7 @@ Item {
 
     PlayerBase {
         id: playerBase
-        positionUpdatesActive: root.visible
+        positionUpdatesActive: root.visible && !GlobalStates.mediaFullViewOpen
         player: root.player
     }
 
@@ -156,6 +156,7 @@ Item {
 
             PlayerLyrics {
                 id: lyricSheet
+                covered: GlobalStates.mediaFullViewOpen
                 anchors.fill: parent
                 // Lyrics that fill the area need no inset; the card's rounded
                 // mask clips them.

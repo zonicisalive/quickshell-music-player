@@ -17,12 +17,14 @@ Item {
     function slide(now: double): void { sliding.step(now); }
     clip: true
 
-    Rectangle { anchors.fill: parent; color: ground.paper }
-
     // They are painted once a size and only shown in another strength as the page
     // changes tone: painting them takes a slow computer long enough to be seen.
+    // The paper is under them in the same go: over a whole screen every layer counts.
     ShaderEffect {
         id: folds
+        blending: false
+        property color paper: ground.paper
+        property real much: 0.86 + 0.14 * ground.pulse
         // Larger than the page, so it can shift without showing an edge.
         readonly property real spare: Math.max(ground.width, ground.height) * 0.05
         width: ground.width + 2 * spare
@@ -70,7 +72,6 @@ Item {
                 sliding.on = left > 0;
             }
         }
-        opacity: 0.86 + 0.14 * ground.pulse
         scale: 1 + 0.03 * ground.pulse
         property var source: sheet
         property real shade: ground.dark ? 0.384 : 0.34

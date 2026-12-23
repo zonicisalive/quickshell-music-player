@@ -15,6 +15,8 @@ import "lyricsWords.js" as LyricsWords
 // chorus comes back in the look it first had.
 Item {
     id: kin
+    // Blurs and glows, except where the computer is to be spared; see LyricsService.
+    readonly property bool fine: Appearance.effectsEnabled && !LyricsService.light
     clip: true
 
     // PlayerLyrics, for its bundled fonts and colour helpers.
@@ -820,7 +822,7 @@ Item {
             readonly property string maskShape: (slot.leaving && (slot.exit === "wipe" || slot.exit === "iris")) ? slot.exit
                 : (!slot.leaving && slot.enterT < 1 && (slot.cut === "wipe" || slot.cut === "iris")) ? slot.cut : ""
             readonly property real maskOpen: slot.leaving ? 1 - slot.exitT : slot.enterT
-            readonly property real effectBlur: Math.max(slot.blurAmount, slot.cut === "zoomIn" ? (1 - slot.enterT) * 0.8 : 0)
+            readonly property real effectBlur: !kin.fine ? 0 : Math.max(slot.blurAmount, slot.cut === "zoomIn" ? (1 - slot.enterT) * 0.8 : 0)
 
             Item {
                 id: revealMask
@@ -1074,7 +1076,7 @@ Item {
                                     NumberAnimation { duration: 260; easing.type: Easing.OutCubic }
                                 }
                                 Loader {
-                                    active: slot.letters && Appearance.effectsEnabled && word.shine > 0.01
+                                    active: slot.letters && kin.fine && word.shine > 0.01
                                     x: letterRow.x
                                     y: letterRow.y
                                     width: letterRow.width
@@ -1101,7 +1103,7 @@ Item {
                                     y: -padding
                                     readonly property var chars: slot.letters ? Array.from(word.modelData.text ?? "") : []
 
-                                    layer.enabled: slot.letters && Appearance.effectsEnabled && word.focusBlur > 0.01
+                                    layer.enabled: slot.letters && kin.fine && word.focusBlur > 0.01
                                     layer.effect: MultiEffect {
                                         blurEnabled: true
                                         blur: word.focusBlur
@@ -1294,7 +1296,7 @@ Item {
                                     style: word.style.outline ? Text.Outline : Text.Normal
                                     styleColor: kin.host.styleColor(word.style.outline ?? "#000000")
 
-                                    layer.enabled: !slot.letters && !!word.glowStyle && Appearance.effectsEnabled
+                                    layer.enabled: !slot.letters && !!word.glowStyle && kin.fine
                                     layer.smooth: true
                                     layer.effect: GE.Glow {
                                         radius: word.glowStyle?.radius ?? 12

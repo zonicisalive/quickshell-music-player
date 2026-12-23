@@ -114,8 +114,20 @@ Item {
     // 1 when the next song comes in from the right, -1 from the left.
     property int songWay: 1
     // The page's two tones right now, for those controls to match.
-    readonly property color pageInk: stageLoader.item?.ink ?? root.activeColor
-    readonly property color pagePaper: stageLoader.item?.paper ?? "transparent"
+    readonly property color pageInk: stageLoader.item?.ink ?? root._keptInk ?? root.activeColor
+    readonly property color pagePaper: stageLoader.item?.paper ?? root._keptPaper ?? "transparent"
+    // Set while something else covers this: a hidden page has the window drawn anew
+    // with every step it takes all the same, so it is taken down. The tones stay.
+    property bool covered: false
+    property var _keptInk: null
+    property var _keptPaper: null
+    onCoveredChanged: {
+        root._keptInk = root.covered ? root.pageInk : null;
+        root._keptPaper = root.covered ? root.pagePaper : null;
+        root._down = root.covered;
+    }
+    // After the tones have been noted.
+    property bool _down: false
     readonly property var lineGlowStyle: root.style.lineGlow ?? null
     // Display faces read smaller than the UI font at the same pixel size (script
     // x-heights are tiny, poster capitals want room), so a profile sets its scale.
@@ -308,7 +320,7 @@ Item {
     Loader {
         id: stageLoader
         anchors.fill: parent
-        active: root.kinetic && (root.hasLyrics || root.pageUp)
+        active: root.kinetic && (root.hasLyrics || root.pageUp) && !root._down
         visible: active
         opacity: curtain.shown
         scale: 0.96 + 0.04 * curtain.shown
@@ -560,7 +572,7 @@ Item {
             Repeater {
                 id: lyricRepeater
                 // Not built while a stage has the lyrics.
-                model: viewport.visible || !root.kinetic ? LyricsService.lyricsLines : []
+                model: !root._down && (viewport.visible || !root.kinetic) ? LyricsService.lyricsLines : []
 
                 delegate: Item {
                     id: lyricLineItem
