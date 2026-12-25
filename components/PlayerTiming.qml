@@ -28,7 +28,7 @@ Item {
     }
 
     function signed(value: real): string {
-        return (value < 0 ? "\u2212" : "+") + Math.abs(value).toFixed(1);
+        return (value < 0 ? "\u2212" : value > 0 ? "+" : "") + Math.abs(value).toFixed(1);
     }
     function nudge(by: real): void {
         LyricsService.nudgeBy(by);
@@ -78,16 +78,18 @@ Item {
 
             PlayerIconButton {
                 size: root.size
-                label: root.signed(-0.1)
-                tip: Translation.tr("Lyrics earlier")
+                iconSize: root.iconSize
+                glyph: "remove"
+                tip: Translation.tr("Lyrics 0.1 s earlier (now %1 s)").arg(root.signed(root.nudged))
                 ink: root.ink
                 paper: root.paper
                 onClicked: root.nudge(-0.1)
             }
             PlayerIconButton {
                 size: root.size
-                label: Translation.tr("Reset")
-                tip: Translation.tr("Back to the lyrics' own timing")
+                iconSize: root.iconSize
+                glyph: "restart_alt"
+                tip: Translation.tr("Reset lyric timing")
                 enabled: root.nudged !== 0
                 opacity: enabled ? 1 : 0.45
                 ink: root.ink
@@ -96,8 +98,9 @@ Item {
             }
             PlayerIconButton {
                 size: root.size
-                label: root.signed(0.1)
-                tip: Translation.tr("Lyrics later")
+                iconSize: root.iconSize
+                glyph: "add"
+                tip: Translation.tr("Lyrics 0.1 s later (now %1 s)").arg(root.signed(root.nudged))
                 ink: root.ink
                 paper: root.paper
                 onClicked: root.nudge(0.1)
@@ -105,14 +108,13 @@ Item {
         }
     }
 
-    // Says how much it is, once it is anything.
+    // Lit once it is anything.
     PlayerIconButton {
         id: main
         x: root.width - width
         size: root.size
         iconSize: root.iconSize
         glyph: "timer"
-        label: root.nudged !== 0 ? root.signed(root.nudged) : ""
         lit: root.nudged !== 0
         tip: root.nudged === 0 ? Translation.tr("Lyric timing, for this song")
             : root.nudged < 0 ? Translation.tr("Lyrics %1 s earlier, for this song").arg((-root.nudged).toFixed(1))

@@ -7,8 +7,6 @@ RippleButton {
     id: root
 
     property string glyph: ""
-    // A word or number in place of the icon.
-    property string label: ""
     property string tip: ""
     property color ink: Appearance.colors.colOnLayer0
     property color paper: Appearance.colors.colLayer0
@@ -17,7 +15,7 @@ RippleButton {
     property real size: 36
     property real iconSize: Math.round(size * 0.52)
 
-    implicitWidth: label === "" ? size : Math.max(size, words.implicitWidth + size * 0.44)
+    implicitWidth: size
     implicitHeight: size
     buttonRadius: size / 2
     colBackground: solid ? ink : ColorUtils.applyAlpha(ink, lit ? 0.14 : 0)
@@ -33,19 +31,9 @@ RippleButton {
     contentItem: Item {
         MaterialSymbol {
             anchors.centerIn: parent
-            visible: root.label === ""
             text: root.glyph
             iconSize: root.iconSize
             fill: root.solid || root.lit ? 1 : 0
-            color: root.solid ? root.paper : root.ink
-        }
-        StyledText {
-            id: words
-            anchors.centerIn: parent
-            text: root.label
-            font.pixelSize: Math.round(root.size * 0.36)
-            font.weight: Font.DemiBold
-            font.features: ({ tnum: 1 })
             color: root.solid ? root.paper : root.ink
         }
     }
