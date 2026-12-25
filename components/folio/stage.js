@@ -151,11 +151,11 @@ var plays = {
             var w = c.W * 0.62, L = c.U * 0.42, things = each(c, function (i) {
                 return { kind: "panel", w: w, h: L * 0.97, word: i, size: sized(c, i, w * 0.86, L * 0.62), ink: i % 2 ? 0.86 : 1, i: i, radius: 0.04 };
             });
-            for (var k = 0; k <= c.n; k++)
-                [-1, 1].forEach(function (side) { things.push({ kind: "box", w: L * 0.07, h: L * 0.42, d: L * 0.07, ink: 0.7, k: k, x: side * w * 0.53 }); });
+            for (var k = 0; k < c.n; k++)
+                [-1, 1].forEach(function (side) { things.push({ kind: "box", w: L * 0.07, h: L * 0.42, d: L * 0.07, ink: 0.7, k: k, x: side * (w / 2 + L * 0.036) }); });
             // A rail along each length of road, and water far below.
             for (var r = 0; r < c.n; r++)
-                [-1, 1].forEach(function (side) { things.push({ kind: "box", w: L * 0.045, h: L * 0.045, d: L * 0.96, ink: 0.6, rail: r, x: side * w * 0.53 }); });
+                [-1, 1].forEach(function (side) { things.push({ kind: "box", w: L * 0.045, h: L * 0.045, d: L * 0.96, ink: 0.6, rail: r, x: side * (w / 2 + L * 0.036) }); });
             for (var q = 0; q < 9; q++)
                 things.push({ kind: "panel", w: c.W * (0.16 + 0.3 * rnd(q, 31)), h: L * 0.05, ink: 0.26, wave: q, x: c.W * (rnd(q, 32) - 0.5) * 2.2, fine: true, radius: 0.5 });
             return { things: things, L: L };
@@ -173,8 +173,11 @@ var plays = {
                         var there = it.rail + 1 < c.n ? hold((now - c.t[it.rail + 1] + 0.1) / 0.3) : 0;
                         return there <= 0 || it.rail < go - 2.2 ? null : { m: chain(M(it.x, L * 0.063, -it.rail * L), wide(1, 1, there), M(0, 0, -L / 2)) };
                     }
-                    if (it.k !== undefined)
-                        return { m: M(it.x, L * 0.3, -it.k * L), a: hold(3 * (now - (c.t[Math.max(0, it.k - 1)] || 0)) + 0.6) * (it.k < go - 1.4 ? 0 : 1) };
+                    // Up out of the road as it gets there.
+                    if (it.k !== undefined) {
+                        var out_ = spring(now - c.t[it.k] + 0.2, 1.6, 7);
+                        return out_ <= 0 || it.k < go - 1.4 ? null : { m: chain(M(it.x, L * 0.54, -it.k * L), wide(1, Math.max(0.02, out_)), M(0, -L * 0.21, 0)) };
+                    }
                     var age = now - c.t[it.i] + 0.12, next = it.i + 1 < c.n ? now - c.t[it.i + 1] + 0.32 : -1;
                     if (age <= 0 || it.i < go - 2.2)
                         return null;
@@ -202,6 +205,7 @@ var plays = {
             things.push({ kind: "box", w: c.W * 0.84, h: h * 0.1, d: h * 1.9, ink: 0.42, base: 1, i: 0 }, { kind: "box", w: c.W * 0.62, h: h * 0.1, d: h * 1.4, ink: 0.6, base: 0, i: 0 });
             for (var k = 0; k < 7; k++)
                 things.push({ kind: "panel", w: h * 0.62, h: h * 1.02, ink: 0.3, line: 0.05, mast: k, i: 0, fine: true, radius: 0 }, { kind: "panel", w: h * 1.12, h: h * 0.03, ink: 0.3, mast: k, slant: k % 2 ? 58 : -58, i: 0, fine: true, radius: 0 });
+            things.push({ kind: "box", w: h * 0.95, h: h * 0.2, d: h * 0.5, ink: 0.42, foot: true, i: 0, fine: true });
             return { things: things, h: h };
         },
         frame: function (c, s, now, drift) {
@@ -215,6 +219,8 @@ var plays = {
                 poses: s.things.map(function (it) {
                     if (it.base !== undefined)
                         return top > 4 ? null : { m: M(0, h * (0.545 + 0.105 * it.base) + thud, 0) };
+                    if (it.foot)
+                        return top > 3.6 ? null : { m: M(-c.side * c.W * 0.46, h * 0.71, -h * 1.6) };
                     if (it.mast !== undefined) {
                         var tall = it.mast + Math.floor(Math.max(0, top - 2));
                         return { m: chain(M(-c.side * c.W * 0.46, h * (0.1 - tall), -h * 1.6), Z(it.slant || 0)) };
@@ -228,11 +234,12 @@ var plays = {
                     var hang = u < 1 ? (it.i % 2 ? 1 : -1) * 15 * (1 - u) * Math.cos(age * 9) : 0;
                     var pivot = chain(M(x, y - h * 0.48 - c.H * 0.4, 0), Z(hang), M(0, c.H * 0.4, 0));
                     var turn = (rnd(it.i, 5) - 0.5) * 16 + (1 - u) * 50 * (it.i % 2 ? 1 : -1);
+                    pivot = chain(M(0, c.H * 0.1, 0), Z(lean * it.i / 6), M(0, -c.H * 0.1, 0), pivot);
                     if (it.cable)
                         return { m: chain(pivot, M(0, -c.H * 0.8 - away * away * c.H * 5, 1)), a: 1 - hold(away * 1.6) };
                     if (it.hook)
                         return { m: chain(pivot, M(0, -h * 0.06 - away * away * c.H * 5, 2)), a: 1 - hold(away * 1.6) };
-                    return { m: chain(M(0, c.H * 0.1, 0), Z(lean * it.i / 6), M(0, -c.H * 0.1, 0), pivot, M(0, h * 0.48, 0), Y(turn)) };
+                    return { m: chain(pivot, M(0, h * 0.48, 0), Y(turn)) };
                 })
             };
         }
@@ -294,7 +301,7 @@ var plays = {
             for (var k = 0; k < 13; k++)
                 things.push({ kind: "disc", w: h * 0.26, h: h * 0.26, ink: 0.8, role: 4, k: k, spoke: true });
             // The frame the hammer runs in, a lamp on it, and sparks.
-            [-1, 1].forEach(function (side) { things.push({ kind: "box", w: h * 0.12, h: c.H * 1.1, d: h * 0.12, ink: 0.45, role: 5, x: side * w * 0.62, y: h * 0.52 - c.H * 0.55, z: -h * 0.72 }); });
+            [-1, 1].forEach(function (side) { things.push({ kind: "box", w: h * 0.12, h: c.H * 1.8, d: h * 0.12, ink: 0.45, role: 5, x: side * w * 0.62, y: 0, z: -h * 0.72 }, { kind: "box", w: h * 0.09, h: h * 0.14, d: h * 0.55, ink: 0.6, role: 5, x: side * (w * 0.065 + h * 0.06), y: -h * 1.62, z: -h * 0.23 }); });
             things.push({ kind: "box", w: w * 1.5, h: h * 0.14, d: h * 0.14, ink: 0.45, role: 5, x: 0, y: -h * 1.62, z: -h * 0.58 }, { kind: "disc", w: h * 0.16, h: h * 0.16, ink: 0.3, role: 6 });
             for (var q = 0; q < 10; q++)
                 things.push({ kind: "disc", w: h * 0.05, h: h * 0.05, ink: 1, role: 7, k: q, fine: true });
@@ -383,18 +390,22 @@ var plays = {
         gather: 0.75,
         face: "serifBold",
         build: function (c) {
-            var R = c.H * 0.95, things = [{ kind: "disc", w: R * 2, h: R * 2, line: 0.006, ink: 0.75, role: 3, z: -c.U * 0.13 }, { kind: "disc", w: R * 1.7, h: R * 1.7, line: 0.004, ink: 0.4, role: 3, z: -c.U * 0.13 },
-                { kind: "disc", w: R * 0.16, h: R * 0.16, ink: 0.9, role: 3, z: -c.U * 0.13 }];
+            var R = c.H * 0.95, back = c.U * 0.115, h = c.U * 0.27, thin = Math.max(2, c.U * 0.004);
+            // The rim's own line runs just inside its edge: there everything is fixed.
+            var hold_ = R * 0.994, things = [{ kind: "disc", w: R * 2, h: R * 2, line: 0.006, ink: 0.75, role: 3, z: -back }, { kind: "disc", w: R * 1.7, h: R * 1.7, line: 0.004, ink: 0.4, role: 3, z: -back },
+                { kind: "disc", w: R * 0.16, h: R * 0.16, ink: 0.9, role: 3, z: -back }];
             for (var k = 0; k < 8; k++)
-                things.push({ kind: "panel", w: 3, h: R, ink: 0.5, role: 1, k: k });
+                things.push({ kind: "panel", w: thin, h: hold_, ink: 0.5, role: 1, k: k, radius: 0 });
             each(c, function (i) {
-                var h = c.U * 0.27, size = sized(c, i, c.W * 0.4, h * 0.51);
-                things.push({ kind: "panel", w: 3, h: h * 0.41, ink: 0.8, i: i, role: 2 }, { kind: "box", w: size * c.em[i] + h * 0.6, h: h, d: h * 0.8, word: i, size: size, ink: 1, i: i, role: 0, inner: true });
+                var size = sized(c, i, c.W * 0.4, h * 0.51);
+                // An axle comes out of the rim where a spoke ends, and the cabin hangs from it.
+                things.push({ kind: "box", w: h * 0.075, h: h * 0.075, d: back, ink: 0.7, i: i, role: 5 }, { kind: "disc", w: h * 0.15, h: h * 0.15, ink: 0.95, i: i, role: 6, over: 40 },
+                    { kind: "panel", w: thin * 1.6, h: h * 0.44, ink: 0.8, i: i, role: 2, y: h * 0.22, radius: 0 }, { kind: "box", w: size * c.em[i] + h * 0.6, h: h, d: h * 0.8, word: i, size: size, ink: 1, i: i, role: 0, y: h * 0.9, inner: true });
             });
             // A light at the end of every spoke, and halfway between.
             for (var q = 0; q < 16; q++)
-                things.push({ kind: "disc", w: R * 0.035, h: R * 0.035, ink: 0.9, role: 4, k: q });
-            return { things: things, R: R, h: c.U * 0.27 };
+                things.push({ kind: "disc", w: R * 0.035, h: R * 0.035, ink: 0.9, role: 4, k: q, over: 10 });
+            return { things: things, R: R, hold: hold_, back: back, h: h };
         },
         frame: function (c, s, now, drift) {
             var go = steps(c, now, function (i) { return i; }, 0.7), was = steps(c, now - 0.1, function (i) { return i; }, 0.7), cy = -s.R - s.h * 0.9;
@@ -402,21 +413,33 @@ var plays = {
             var trail = (go - was) * 34, u = share(c, now);
             for (var i = 1; i < c.n; i++)
                 trail += swing(now - c.t[i] + 0.1, 0.9, 1.8) * -6;
+            // Rim, spokes, lights and cabins all turn as one: a spoke for every cabin.
+            function rim(turns, z) { return chain(M(0, cy, z), Z((go - turns) * 45 * c.side)); }
+            function taken(spoke) {
+                for (var i = spoke; i < c.n; i += 8)
+                    if (Math.abs(i - go) <= 2.6)
+                        return true;
+                return false;
+            }
             return {
                 look: { yaw: c.side * (34 - 60 * u), pitch: 7 - 12 * u, y: -s.h * 0.18, zoom: 0.94 + 0.1 * u, roll: c.side * -2 },
                 poses: s.things.map(function (it) {
                     if (it.role === 3)
                         return { m: M(0, cy, it.z) };
+                    // Where a cabin hangs, its axle is the dot.
+                    if (it.role === 4 && it.k % 2 === 0 && taken(it.k / 2))
+                        return null;
                     if (it.role === 4)
-                        return { m: chain(M(0, cy, -c.U * 0.12), Z(it.k * 22.5 + 22.5 - go * 45 * c.side), M(0, s.R, 0)), ink: (it.k + Math.floor(drift * 3)) % 2 ? 0.95 : 0.4 };
+                        return { m: chain(rim(it.k / 2, -s.back + 1), M(0, s.hold, 0)), ink: (it.k + Math.floor(drift * 3)) % 2 ? 0.95 : 0.4 };
                     if (it.role === 1)
-                        return { m: chain(M(0, cy, -c.U * 0.13), Z(it.k * 45 + 22.5 - go * 45 * c.side), M(0, s.R / 2, 0)) };
+                        return { m: chain(rim(it.k, -s.back), M(0, s.hold / 2, 0)) };
                     var off = it.i - go;
                     if (Math.abs(off) > 2.6)
                         return null;
-                    var a = off * 45 * c.side * Math.PI / 180, x = s.R * Math.sin(a), y = cy + s.R * Math.cos(a);
-                    var hang = chain(M(x, y, 0), Z(trail * c.side + 2 * Math.sin(drift * 1.7 + it.i)));
-                    return { m: chain(hang, M(0, it.role === 2 ? s.h * 0.19 : s.h * 0.9, 0)), fog: 1 - hold(2.7 - Math.abs(off)) };
+                    var fog = 1 - hold(2.7 - Math.abs(off)), at = Folio.carried(rim(it.i, 0), 0, s.hold, 0);
+                    if (it.role > 4)
+                        return { m: M(at.x, at.y, it.role === 5 ? -s.back / 2 : 1), fog: fog };
+                    return { m: chain(M(at.x, at.y, 0), Z(trail * c.side + 2 * Math.sin(drift * 1.7 + it.i)), M(0, it.y, 0)), fog: fog };
                 })
             };
         }
@@ -486,7 +509,7 @@ var plays = {
             var things = [], at = [], x = 0, U = c.U;
             each(c, function (i) {
                 var size = sized(c, i, c.W * 0.5, U * (c.rows[i] > 1 ? 0.27 : 0.2)), w = size * c.em[i] + U * 0.16, h = U * (0.75 + 0.75 * rnd(i, c.seed)), z = (rnd(i, 9) - 0.5) * U * 0.8;
-                at.push({ x: x + w / 2, top: U * 0.7 - h, z: z });
+                at.push({ x: x + w / 2, top: U * 0.7 - h, z: z, tall: h });
                 things.push({ kind: "box", w: w, h: h, d: U * 0.36, ink: 1, i: i, x: x + w / 2, z: z, role: 0, windows: [Math.max(3, Math.round(w / U / 0.13)), Math.max(1, Math.round((h - size * (c.rows[i] > 1 ? 2.6 : 1.6)) / U / 0.15))], below: Math.min(0.9, size * (c.rows[i] > 1 ? 2.35 : 1.45) / h) });
                 things.push({ kind: "word", word: i, size: size, over: 40, tone: 0, i: i, x: x + w / 2, z: z + U * 0.182, y: U * 0.7 - h + size * (c.rows[i] > 1 ? 1.3 : 0.85), role: 1 });
                 x += w + U * 0.12;
@@ -515,7 +538,7 @@ var plays = {
                     if (age <= 0)
                         return null;
                     if (it.role === 1)
-                        return { m: M(it.x, s.ground + (it.y - s.ground) * up, it.z), a: hold(age * 6 - 0.4) };
+                        return { m: M(it.x, s.ground - s.at[it.i].tall * up + it.y - s.ground + s.at[it.i].tall, it.z), a: hold((up - 0.72) * 5) * hold(age * 6 - 0.4) };
                     return { m: chain(M(it.x, s.ground, it.z), wide(1, Math.max(0.01, up)), M(0, -it.h / 2, 0)) };
                 })
             };
@@ -573,7 +596,7 @@ var plays = {
         gather: 0.75,
         face: "serifBold",
         build: function (c) {
-            var things = [0, 1, 2].map(function (k) { return { kind: "disc", w: c.W * (0.74 + 0.12 * k), h: c.W * (0.74 + 0.12 * k), line: 0.004, ink: 0.45 - 0.1 * k, k: k }; });
+            var things = [0, 1, 2].map(function (k) { return { kind: "disc", w: c.W * (0.8 + 0.1 * k), h: c.W * (0.8 + 0.1 * k), line: 0.004, ink: 0.45 - 0.1 * k, k: k }; });
             each(c, function (i) { things.push({ kind: "word", word: i, size: sized(c, i, c.W * 0.42, c.U * 0.3), i: i }); });
             for (var q = 0; q < 16; q++)
                 things.push({ kind: "disc", w: c.U * (0.006 + 0.008 * rnd(q, 51)), h: c.U * (0.006 + 0.008 * rnd(q, 51)), ink: 0.8, star: q, fine: true });
@@ -653,7 +676,7 @@ var plays = {
             for (var i = 0; i < c.n; i++) {
                 var age = now - c.t[i] + 0.2, fold = i % 2 ? 1 : -1, open = spring(age, 1.05, 4.6), rest = fold * (30 + 7 * Math.sin(drift * 1.3 + i));
                 // Shut, it lies on the one before; the crease is at its near edge.
-                var turn = i === 0 ? -fold * 0 + rest / 2 + 80 * (1 - open) : rest + fold * 146 * (1 - open);
+                var turn = i === 0 ? -fold * 0 + rest / 2 + 80 * (1 - open) : rest + fold * 74 * (1 - open);
                 var half = s.things[i].w / 2, k = c.rtl ? -1 : 1;
                 m = i === 0 ? Y(turn * k) : chain(m, M(s.things[i - 1].w / 2 * k, 0, 0), Y(turn * k), M(half * k, 0, 0.6));
                 at.push(age <= 0 ? null : m);
@@ -662,7 +685,7 @@ var plays = {
             var u = share(c, now);
             return {
                 look: { x: steps(c, now, function (i) { return middle(i).x; }, 0.55), z: steps(c, now, function (i) { return middle(i).z; }, 0.55), yaw: c.side * 13 * Math.cos(u * 5), pitch: -10 + 18 * u, zoom: 1.02 },
-                poses: at.map(function (m, i) { return m && { m: m, a: hold((now - c.t[i] + 0.2) * 9) }; })
+                poses: at.map(function (m, i) { return m && { m: m, a: hold((now - c.t[i] + 0.2) * (i ? 30 : 9)) }; })
             };
         }
     },
@@ -697,18 +720,29 @@ var plays = {
         }
     },
 
-    // Cable cars come down out of the distance and by.
+    // Cable cars come down out of the distance and by, on a cable that runs over
+    // rollers on the arms of its towers.
     gondola: {
         gather: 0.95,
         face: "plain",
         build: function (c) {
-            var h = c.U * 0.3, things = [{ kind: "panel", w: c.W * 6, h: 3, ink: 0.7, role: 2 }];
+            var h = c.U * 0.3, r = h * 0.08, thick = Math.max(2, h * 0.018), arm = h * 0.62;
+            // One cable down and one back up, either side of the towers.
+            var things = [{ kind: "panel", w: c.W * 11, h: thick, ink: 0.75, role: 2, z: 0, radius: 0 }, { kind: "panel", w: c.W * 11, h: thick, ink: 0.5, role: 2, z: -2 * arm, radius: 0 }];
             each(c, function (i) {
                 var size = sized(c, i, c.W * 0.46, h * 0.58);
-                things.push({ kind: "panel", w: 3, h: h * 0.7, ink: 0.8, i: i, role: 1 }, { kind: "box", w: size * c.em[i] + h * 0.55, h: h, d: h * 0.8, word: i, size: size, ink: 1, i: i, role: 0, inner: true });
+                // The rod, the clamp that has hold of the cable, and the car.
+                things.push({ kind: "panel", w: thick * 1.5, h: h * 0.72, ink: 0.8, i: i, role: 1, y: h * 0.36, radius: 0 }, { kind: "box", w: h * 0.17, h: h * 0.1, d: h * 0.08, ink: 0.85, i: i, role: 1, y: 0, over: 30 },
+                    { kind: "box", w: size * c.em[i] + h * 0.55, h: h, d: h * 0.8, word: i, size: size, ink: 1, i: i, role: 0, y: h * 1.2, inner: true });
             });
-            // Between any two of them a pylon.
-            each(c, function (i) { things.push({ kind: "box", w: h * 0.1, h: h * 5, d: h * 0.1, ink: 0.5, i: i, role: 3 }, { kind: "box", w: h * 0.6, h: h * 0.08, d: h * 0.1, ink: 0.5, i: i, role: 4 }); });
+            // A tower halfway between any two: its mast, the arm across the top, and a pair
+            // of rollers under each cable. In places from where the cable lies on them.
+            for (var i = 0; i <= c.n; i++) {
+                things.push({ kind: "box", w: h * 0.13, h: h * 9, d: h * 0.13, ink: 0.5, i: i, role: 3, x: 0, y: r * 2 + h * 4.5, z: -arm }, { kind: "box", w: h * 0.11, h: h * 0.09, d: arm * 2 + h * 0.1, ink: 0.6, i: i, role: 3, x: 0, y: r * 2.4, z: -arm });
+                [0, -2 * arm].forEach(function (z) {
+                    [-1, 1].forEach(function (side) { things.push({ kind: "disc", w: r * 2, h: r * 2, ink: 0.85, i: i, role: 3, x: side * r * 1.15, y: r + thick / 2, z: z, over: 40 }); });
+                });
+            }
             return { things: things, h: h };
         },
         frame: function (c, s, now, drift) {
@@ -717,21 +751,33 @@ var plays = {
             for (var i = 0; i < c.n; i++)
                 hang -= swing(now - c.t[i], 0.95, 1.7) * 7;
             // The cable runs down towards the viewer.
-            var line = chain(M(0, -h * 1.2, 0), Z(13 * c.side), Y(-52 * c.side));
+            var line = chain(M(0, -h * 1.2, 0), Z(13 * c.side), Y(-52 * c.side)), across = Y(-52 * c.side);
+            // As far off to its side, and level with it, as the arms of the towers reach.
+            function beside(z) { var q = Folio.carried(across, 0, 0, z); return M(q.x, q.y, q.z); }
+            // Cars and towers alike, or one would run into the other: along the cable, and
+            // faster once by.
+            function along(off) { return (off + Math.max(0, off - 0.35) * 1.1) * D * c.side; }
             return {
                 look: { yaw: c.side * (9 - 24 * u), pitch: 6 - 13 * u, y: -h * 0.1, zoom: 1.02 },
                 poses: s.things.map(function (it) {
                     if (it.role === 2)
-                        return { m: line };
-                    if (it.role > 2) {
-                        var gone = go - it.i - 0.34, q = Folio.carried(line, gone * D * c.side, 0, 0);
-                        return gone < -2.3 || gone > 0.8 ? null : { m: M(q.x, q.y + (it.role === 3 ? h * 2.55 : h * 0.005), q.z - h * 0.95), fog: 1 - hold(2.3 + gone), a: hold((0.8 - gone) * 4) };
-                    }
-                    var off = go - it.i, p = Folio.carried(line, (off + Math.max(0, off - 0.35) * 1.1) * D * c.side, 0, 0);
-                    if (off < -2.3 || off > 0.96)
+                        return { m: chain(beside(it.z), line) };
+                    var off = go - it.i + (it.role === 3 ? 0.5 : 0);
+                    if (off < -2.3 || off > 1.3)
                         return null;
-                    var car = chain(M(p.x, p.y, p.z), Z((hang + 2 * Math.sin(drift * 1.5 + it.i)) * c.side));
-                    return { m: chain(car, M(0, it.role ? h * 0.35 : h * 1.2, 0), Y(-16 * c.side)), fog: 1 - hold(2.3 + off), a: hold((0.96 - off) * 20) };
+                    var x = along(off), fog = 1 - hold(2.3 + off);
+                    if (it.role === 3) {
+                        // It stands upright, square to the cable, whose slope the rollers follow.
+                        var q = Folio.carried(line, x, 0, 0), foot = M(q.x, q.y, q.z);
+                        if (it.kind === "disc")
+                            return { m: chain(beside(it.z), foot, Z(13 * c.side), across, M(it.x, it.y, 0)), fog: fog };
+                        return { m: chain(foot, across, M(it.x, it.y, it.z)), fog: fog };
+                    }
+                    var p = Folio.carried(line, x, 0, 0);
+                    // The clamp stays on the cable; what hangs from it swings.
+                    if (it.y === 0)
+                        return { m: chain(line, M(x, 0, 0)), fog: fog };
+                    return { m: chain(M(p.x, p.y, p.z), Z((hang + 2 * Math.sin(drift * 1.5 + it.i)) * c.side), M(0, it.y, 0), Y(-16 * c.side)), fog: fog };
                 })
             };
         }
@@ -766,7 +812,7 @@ var plays = {
                         flap += 12 * swing(now - c.t[k], 2, 5) * Math.exp(-0.6 * (k - it.i));
                     var tilt = 100 * (1 - up) - 12 + flap;
                     // Its shadow falls along the page behind it.
-                    return it.role === 1 ? { m: chain(M(it.x + foot * 0.35 * up, floor - 1, it.z - foot * 0.1), X(90), M(0, -foot * 0.8, 0)), a: 0.17 * hold(up) }
+                    return it.role === 1 ? { m: chain(M(it.x + foot * 0.12 * up, floor - 1, it.z - foot * 0.1), X(90), M(0, -foot * 0.8, 0)), a: 0.17 * hold(up) }
                         : { m: chain(M(it.x, floor, it.z), X(tilt), M(0, -foot, 0)), a: hold(age * 8) };
                 })
             };
@@ -942,26 +988,26 @@ var plays = {
             var things = [];
             each(c, function (i) {
                 var size = sized(c, i, c.W * 0.5, c.U * 0.22), r = c.U * (0.2 + 0.05 * rnd(i, 2));
-                things.push({ kind: "panel", w: 2, h: r * 0.9, ink: 0.6, i: i, role: 1, r: r }, { kind: "disc", w: r * 1.7, h: r * 2, ink: i % 3 === 1 ? 0.16 : 0.94, edge: true, shine: true, i: i, role: 0, r: r }, { kind: "word", word: i, size: size, i: i, role: 2, r: r });
+                things.push({ kind: "panel", w: 2, h: r * 0.6, ink: 0.6, i: i, role: 1, r: r }, { kind: "disc", w: r * 1.7, h: r * 2, ink: i % 3 === 1 ? 0.16 : 0.94, edge: true, shine: true, i: i, role: 0, r: r }, { kind: "word", word: i, size: size, i: i, role: 2, r: r });
             });
             return { things: things };
         },
         frame: function (c, s, now, drift) {
             var u = share(c, now), H = c.H;
             return {
-                look: { yaw: c.side * 13 * Math.sin(now * 0.7), pitch: 8 * Math.cos(now * 0.6), roll: 2 * Math.sin(now * 0.9), zoom: 1.02 - 0.06 * u },
+                look: { yaw: c.side * 13 * Math.sin(now * 0.7), pitch: 8 * Math.cos(now * 0.6), roll: 2 * Math.sin(now * 0.9), zoom: 0.96 - 0.06 * u },
                 poses: s.things.map(function (it) {
                     var age = now - c.t[it.i] + 0.34, next = it.i + 1 < c.n ? Math.max(0, now - c.t[it.i + 1] + 0.46) : 0;
                     if (age <= 0)
                         return null;
                     // Up fast to where it is read, then on its way.
-                    var y = H * 0.9 * (1 - out(age / 0.6)) - H * (1.25 * next + 0.6 * next * next) - age * H * 0.02 - H * 0.07 * c.rows[it.i], side = (it.i % 2 ? 1 : -1) * c.side;
+                    var y = H * 0.9 * (1 - out(age / 0.6)) - H * (1.25 * next + 0.6 * next * next) - age * H * 0.02 + H * (0.09 - 0.045 * c.rows[it.i]), side = (it.i % 2 ? 1 : -1) * c.side;
                     var x = side * c.W * (0.05 + 0.3 * soft(next * 1.6)) + Math.sin(age * 2 + it.i) * c.U * 0.03, z = -c.W * 0.32 * next * rnd(it.i, 8);
                     if (y < -H * 1.15)
                         return null;
                     var tilt = 7 * Math.sin(age * 2.6 + it.i) + 16 * swing(age, 0.8, 1.6), top = chain(M(x, y - it.r * 0.9, z), Z(tilt));
-                    return it.role === 0 ? { m: chain(top, Y(20 * Math.sin(age * 1.6))) } : it.role === 1 ? { m: chain(top, M(0, it.r * 1.42, -1)) }
-                        : { m: chain(top, M(0, it.r * 1.85 + it.size * 0.45 * c.rows[it.i], 1), Z(-tilt * 0.6)) };
+                    return it.role === 0 ? { m: chain(top, Y(20 * Math.sin(age * 1.6))) } : it.role === 1 ? { m: chain(top, M(0, it.r * 1.29, -1)) }
+                        : { m: chain(top, M(0, it.r * 1.58 + it.size * 0.45 * c.rows[it.i], 1), Z(-tilt * 0.6)) };
                 })
             };
         }

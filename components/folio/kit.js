@@ -1,10 +1,11 @@
 .pragma library
 
-// Folio's shared scenes: 65 of them, played by four engines. A scene here is
+// Folio's shared scenes: 89 of them, played by four engines. A scene here is
 // only a recipe of a few numbers and names, so another one costs next to
 // nothing; what an engine needs is made when a line begins and gone with it.
 //
 //   stage    FolioStage    things built and moved in 3D; those are in stage.js
+//                         and plays.js
 //   space    FolioKit      words and phrases as planes in a room with depth
 //   letters  FolioLetters  words letter by letter, along a line or a curve
 //   lens     FolioLens     the whole line seen through a moving lens
@@ -248,6 +249,19 @@ var scenes = [
     row("stage", "popup", "Pop-up book", [0, 1], 3.6), row("stage", "highway", "Highway", [1, 2], 3),
     row("stage", "record", "Record", [0, 1, 2], 3), row("stage", "keys", "Keys", [0, 1, 2]),
     row("stage", "chess", "Chess", [1, 2], 3.4), row("stage", "balloons", "Balloons", [0], 3),
+    // and in plays.js
+    row("stage", "regatta", "Regatta", [0, 1], 3), row("stage", "swings", "Swings", [0, 1], 3.4),
+    row("stage", "typewriter", "Typewriter", [0, 1, 2], 3.6), row("stage", "film", "Film strip", [1, 2], 3.4),
+    row("stage", "theatre", "Theatre", [0, 1], 3), row("stage", "escalator", "Escalator", [1, 2], 3.2),
+    row("stage", "banner", "Sky banner", [0, 1], 3.2), row("stage", "toaster", "Toaster", [1, 2], 3.4),
+    row("stage", "shelf", "Bookshelf", [0, 1], 3), row("stage", "laundry", "Clothes line", [0, 1], 3.2),
+    row("stage", "jackbox", "Jack-in-the-box", [1, 2], 3.2), row("stage", "totem", "Totem", [1, 2], 3.4),
+    row("stage", "windmill", "Windmill", [0, 1], 3.2), row("stage", "flipchart", "Flip chart", [0, 1, 2], 3.4),
+    row("stage", "signpost", "Signpost", [0, 1, 2], 3.4), row("stage", "pillars", "Bouncing ball", [1, 2], 3.4),
+    row("stage", "nest", "Nested boxes", [1, 2], 3.2), row("stage", "parachute", "Parachutes", [0, 1], 3),
+    row("stage", "ruler", "Folding rule", [0, 1, 2], 3.4), row("stage", "trapdoor", "Trapdoor", [2], 3.4),
+    row("stage", "coaster", "Roller coaster", [1, 2], 3.4), row("stage", "fan", "Fan", [0, 1], 3.4),
+    row("stage", "pulley", "Pulley", [0, 1, 2], 3.2), row("stage", "pistons", "Engine", [1, 2], 3.4),
     // Recipes from here on
     row("space", "carousel", "Carousel", [1, 2], 3),
     row("space", "panorama", "Panorama", [0, 1], 3),

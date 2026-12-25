@@ -4,15 +4,16 @@ import QtQuick
 import "../../common"
 import "folio.js" as Folio
 import "stage.js" as Stage
+import "plays.js" as Plays
 import "cross.js" as Cross
 
-// Plays the little 3D plays in stage.js, which say where everything is from the
+// Plays the little 3D plays in stage.js and plays.js, which say where everything is from the
 // time alone. draw() goes once a tick through all the things and puts them there;
 // nothing is bound to anything that moves, or each would be worked out many times.
 FolioScene {
     id: scene
     required property string kind
-    readonly property var play: Stage.plays[kind]
+    readonly property var play: Stage.plays[kind] ?? Plays.plays[kind]
     readonly property string face: play.face
     spatial: true
     leaveDuration: 380
@@ -213,7 +214,8 @@ FolioScene {
                 face.text = textComponent.createObject(holder, { of: face });
             }
             const trim = !["flat", "front"].includes(face.side) ? null : face.it.inner ? innerComponent : face.it.windows ? windowsComponent
-                : face.it.stripes ? stripesComponent : face.it.shine ? shineComponent : face.it.spoke ? spokeComponent : null;
+                : face.it.stripes ? stripesComponent : face.it.shine ? shineComponent : face.it.spoke ? spokeComponent
+                : face.it.holes ? holesComponent : face.it.ticks ? ticksComponent : null;
             trim?.createObject(face, { of: face });
         }
 
@@ -289,7 +291,7 @@ FolioScene {
             // Only a word by itself can act; a few together have but the accent.
             sungWord: cue?.hold !== undefined && of.word === text.it.word ? cue : null
             text: scene.page.shape(scene.face, text.cue?.text ?? "")
-            x: of.bare ? 0 : (parent.width - width) / 2 - (text.it.half ?? 0) * parent.width / 2
+            x: of.bare ? 0 : (parent.width - width) / 2 - (text.it.half ?? 0) * parent.width / 2 + (text.it.aside ?? 0)
             y: of.bare ? 0 : (parent.height - height) / 2 + (text.it.low ?? 0)
             readonly property color plain: of.bare ? (text.it.tone === 0 ? scene.paper : scene.ink) : of.ink > 0.5 ? scene.paper : scene.ink
             tone: text.cue?.key && !text.sungWord ? scene.page.accentFor(text.plain) : text.plain
@@ -371,6 +373,46 @@ FolioScene {
             radius: width / 2
             rotation: 28
             color: Qt.alpha(of.ink > 0.5 ? scene.paper : scene.ink, 0.35)
+        }
+    }
+    // The holes down both sides of a film, and the marks on a rule.
+    Component {
+        id: holesComponent
+        Item {
+            id: holes
+            required property var of
+            anchors.fill: parent
+            Repeater {
+                model: 14
+                Rectangle {
+                    required property int index
+                    width: holes.height * 0.07
+                    height: holes.height * 0.085
+                    radius: width * 0.25
+                    x: index < 7 ? holes.width * 0.022 : holes.width * 0.978 - width
+                    y: ((index % 7) + 0.5) / 7 * holes.height - height / 2
+                    color: ColorUtils.mix(scene.ink, scene.paper, 0.12)
+                }
+            }
+        }
+    }
+    Component {
+        id: ticksComponent
+        Item {
+            id: ticks
+            required property var of
+            anchors.fill: parent
+            Repeater {
+                model: Math.min(26, Math.floor(ticks.width / Math.max(1, ticks.height) * 6))
+                Rectangle {
+                    required property int index
+                    x: ticks.height * (0.3 + index / 6 * (1 - 0.6 * ticks.height / ticks.width))
+                    width: Math.max(1.5, ticks.height * 0.014)
+                    height: ticks.height * (index % 5 ? 0.08 : 0.15)
+                    color: ticks.of.ink > 0.5 ? scene.paper : scene.ink
+                    opacity: 0.6
+                }
+            }
         }
     }
     Component {

@@ -84,6 +84,11 @@ var likes = {
     carousel: [["corner"]], panorama: [["corner"]], treads: [["floor", -1]], helix: [["floor", 1], ["pull"]], cube: [["block"]], prism: [["over"]],
     deck: [["leap"], ["over"]], gallery: [["leap", 1], ["corner", 1]], globe: [["pull"], ["block"]], whirl: [["dive"]], summit: [["floor", -1], ["leap"]],
     accordion: [["corner"], ["leap"]], ladder: [["floor", 1], ["over", 1]], doors: [["dive"], ["corner"]], swarm: [["dive"], ["pull"]],
+    regatta: [["leap"], ["corner"]], swings: [["corner"], ["leap", 1]], typewriter: [["floor", -1], ["over"]], film: [["floor", 1], ["over", 1]], theatre: [["dive"], ["corner"]],
+    escalator: [["floor", 1], ["corner"]], banner: [["leap", 1], ["pull"]], toaster: [["floor", -1], ["block"]], shelf: [["leap", 1], ["corner", 1]], laundry: [["leap", 1], ["corner"]],
+    jackbox: [["floor", -1], ["leap", 1]], totem: [["block"], ["floor", 1]], windmill: [["corner"], ["pull"]], flipchart: [["over", -1], ["block"]], signpost: [["corner"], ["floor", 1]],
+    pillars: [["leap", 1], ["floor", 1]], nest: [["dive"], ["pull"]], parachute: [["floor", 1], ["dive"]], ruler: [["leap", 1], ["block"]], trapdoor: [["floor", 1], ["over", 1]],
+    coaster: [["leap", 1], ["corner", 1]], fan: [["block"], ["pull"]], pulley: [["floor", 1], ["corner"]], pistons: [["over"], ["leap", 1]],
     slam: [["pull"], ["over"]], cards: [["over"], ["leap"]]
 };
 var all = ["corner", "floor", "block", "over", "leap", "dive"];
@@ -101,7 +106,7 @@ function pick(from, line, last, flips, fast, sheet) {
     return { name: sheet && way[0] === "corner" ? "bend" : way[0], side: way[1] || (Folio.noise(line + 5, 57) < 0.5 ? -1 : 1) };
 }
 
-// What a play in stage.js does as it is left, with k 0..1 of the time gone: `w`
+// What a play in stage.js or plays.js does as it is left, with k 0..1 of the time gone: `w`
 // moves a thing about in the room, `l` in its own place, `a` fades it. Those that
 // aren't here only stay behind.
 var parts = {
@@ -125,7 +130,7 @@ var parts = {
     },
     orbit: function (it, i, k, c) { return it.k === undefined ? { w: M(0, 0, 0) } : { w: Folio.scaled(1 + 1.6 * into(k)) }; },
     turnstile: function (it, i, k, c, s) { var x = -s.w / 2 * c.side; return { w: chain(M(x, 0, 0), Y(-105 * out(k * 1.2) * c.side), M(-x, 0, 0)) }; },
-    gondola: function (it, i, k, c) { return it.role === 2 ? null : { w: M(into(k) * c.W * 1.1 * c.side * 0.6, into(k) * c.H * 0.25, into(k) * c.W * 0.5) }; },
+    gondola: function (it, i, k, c) { var far = into(k) * c.W * 1.1, a = 13 * Math.PI / 180, b = 52 * Math.PI / 180; return it.role === 2 ? null : { w: M(far * c.side * Math.cos(b) * Math.cos(a), far * Math.cos(b) * Math.sin(a), far * Math.sin(b)) }; },
     // The words lie down again.
     popup: function (it, i, k, c) {
         if (it.role === 2)
@@ -140,5 +145,12 @@ var parts = {
     // A glissando.
     keys: function (it, i, k, c) { return { w: M(0, into(k * 1.7 - 0.07 * Math.min(10, it.i)) * c.H * 1.3, 0) }; },
     chess: function (it, i, k, c) { return it.role === 0 ? { l: chain(Z(into(k * 1.6) * 86 * c.side)) } : null; },
+    // Off with the wind, down through the floor, up into the flies.
+    regatta: function (it, i, k, c) { return it.role === 0 ? { w: M(into(k) * c.W * 1.3 * c.side, 0, 0) } : null; },
+    trapdoor: function (it, i, k, c) { return it.role === 0 ? { w: M(0, into(k * 1.3) * c.H * 1.6, 0) } : null; },
+    theatre: function (it, i, k, c) { return it.role < 2 ? { w: M(0, -into(k * 1.3) * c.H * 1.2, 0) } : null; },
+    parachute: function (it, i, k, c) { return { w: M(0, into(k * 1.1) * c.H * 1.6, 0) }; },
+    toaster: function (it, i, k, c) { return it.role === 0 ? { w: M(0, -into(k * 1.4) * c.H * 1.4, 0) } : null; },
+    laundry: function (it, i, k, c) { return { w: M(-into(k) * c.W * 1.1 * c.side, 0, 0) }; },
     balloons: function (it, i, k, c) { return { w: M(0, -into(k * 1.2) * c.H * 1.7 * (1 + 0.3 * (it.i % 2)), 0) }; }
 };

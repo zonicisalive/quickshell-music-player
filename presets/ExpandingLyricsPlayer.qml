@@ -210,6 +210,11 @@ Item {
                         ink: root.ink
                         paper: root.paper
                     }
+                    PlayerTiming {
+                        size: 32
+                        ink: root.ink
+                        paper: root.paper
+                    }
                     PlayerIconButton {
                         size: 32
                         glyph: lyricSheet.style?.icon ?? "palette"

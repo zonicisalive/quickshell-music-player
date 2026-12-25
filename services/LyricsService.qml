@@ -110,6 +110,15 @@ Singleton {
     property var shiftPoints: []
     property real shift: 0
     property real _shiftedAt: 0
+    // What the listener set by ear for this song, in seconds; gone with the song.
+    // `_settled` undoes what is heard after that, so that it stays as they set it.
+    property real nudge: 0
+    property real _settled: 0
+    function nudgeBy(by: real): void {
+        root.nudge = Math.max(-10, Math.min(10, Math.round((root.nudge + by) * 10) / 10));
+        if (root.nudge === 0)
+            root._settled = 0;
+    }
     // Other versions' times for the same lines, for sync.py to choose from.
     property var _timings: []
 
@@ -127,7 +136,7 @@ Singleton {
     // Brings `shift` to where it should be: at once if nobody was watching, else
     // no faster than the song goes, so the lyrics wait or hurry but never jump.
     function _followShift(player: real): void {
-        const wanted = root.shiftAt(player - root.shift);
+        const wanted = root.shiftAt(player - root.shift) + root._settled + root.nudge;
         const now = Date.now();
         const since = now - root._shiftedAt;
         root._shiftedAt = now;
@@ -204,7 +213,10 @@ Singleton {
                     const heard = JSON.parse(line);
                     if (heard.song !== root._publishedTrackKey)
                         return;
+                    const at = root.currentPosition, before = root.shiftAt(at);
                     root.shiftPoints = heard.points;
+                    if (root.nudge !== 0)
+                        root._settled += before - root.shiftAt(at);
                     root._keep(heard.line);
                 } catch (e) {}
             }
@@ -244,7 +256,7 @@ Singleton {
         if (typeof seconds !== "number" || isNaN(seconds))
             return;
         // Asked for by its place in the lyrics.
-        root.shift = root.shiftAt(seconds);
+        root.shift = root.shiftAt(seconds) + root._settled + root.nudge;
         const target = Math.max(0, seconds + root.shift);
         root.currentPosition = target - root.shift;
         root._reanchor(target);
@@ -295,6 +307,8 @@ Singleton {
         root._publishedTrackKey = "";
         root.shiftPoints = [];
         root._timings = [];
+        root.nudge = 0;
+        root._settled = 0;
         root.shift = 0;
         root._lastReported = -1;
         root._reanchor(0);

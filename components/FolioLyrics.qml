@@ -47,11 +47,21 @@ Item {
     // A line's scene is set up just before it is sung, so the page is already
     // moving when the first word lands.
     readonly property int index: {
+        const last = page.latest;
         const at = page.wordless ? Folio.lineAt(page.lines, page.pos) : LyricsService.activeIndex;
         const next = page.lines[at + 1];
         // Sooner when the page has to turn as well, which takes a while.
-        return next && next.time - page.pos < (page.crossing(at + 1) && !page.hurried(at + 1) ? 0.46 : page.toneAt(at + 1) !== page.toneAt(at) ? 0.5 : Folio.isFast(page.sceneFor(at + 1).scene) && !page.hurried(at + 1) ? 0.32 : 0.26) ? at + 1 : at;
+        const due = next && next.time - page.pos < (page.crossing(at + 1) && !page.hurried(at + 1) ? 0.46 : page.toneAt(at + 1) !== page.toneAt(at) ? 0.5 : Folio.isFast(page.sceneFor(at + 1).scene) && !page.hurried(at + 1) ? 0.32 : 0.26) ? at + 1 : at;
+        // Once a line is up it stays: neither another scene, with less time to set
+        // up, nor a player that is a moment behind itself takes it down again.
+        if (due !== last.line - 1 || last.lines !== page.lines || page.lines[last.line].time - page.pos > 1) {
+            last.line = due;
+            last.lines = page.lines;
+        }
+        return last.line;
     }
+    // Not to be bound to: `index` remembers in it which line it was.
+    readonly property var latest: ({ line: -1, lines: null })
 
     // Whether that line or the one before it is a 3D scene: the camera then goes from
     // one to the other; see FolioCross.
@@ -62,6 +72,8 @@ Item {
 
     // Lines the music has changed the plan for; see decide() and onDrop.
     property var live: ({})
+    // The lines it was asked for already.
+    property var decided: ({})
     function sceneFor(index: int): var {
         return page.live[index] ?? page.plan[index] ?? ({ section: -1, scene: "blade", dark: false });
     }
@@ -282,9 +294,10 @@ Item {
     // suggested, give it a scene that suits. Choruses keep theirs.
     function decide(index: int): void {
         const planned = page.plan[index];
-        if (!page.hearing || !planned || planned.dark || page.live[index]
+        if (!page.hearing || !planned || planned.dark || page.live[index] || page.decided[index]
                 || page.plan[index - 1]?.section === planned.section)
             return;
+        page.decided[index] = true;
         const tier = beats.energy > 0.68 ? 2 : beats.energy < 0.3 ? 0 : -1;
         if (tier >= 0 && !Folio.suits(planned.scene, tier))
             page.recast(index, tier, false);
@@ -299,22 +312,16 @@ Item {
             live[i] = { section: 1000 + index, scene: scene || planned.scene, dark: flip ? !page.dark : planned.dark, drop: flip, rush: planned.rush };
         page.live = live;
     }
-    // A drop: the page jumps, and turns over into a big scene, at once if the
-    // line has only just begun or nobody is singing, otherwise with the next.
+    // A drop: the page jumps, and turns over into a big scene: at once if nobody is
+    // singing, else with the next line. A line keeps the scene it began in.
     function onDrop(): void {
         punchAnimation.restart();
         if (page.resting) {
             page.restTurns++;
             return;
         }
-        const line = page.lines[page.index], next = page.lines[page.index + 1];
-        const early = line && page.pos - line.time < Math.min(1, ((next?.time ?? line.time + 4) - line.time) * 0.3);
-        const from = early ? page.index : page.index + 1;
-        if (from < page.plan.length) {
-            page.recast(from, 2, true);
-            if (early)
-                page.sync(true);
-        }
+        if (page.index + 1 < page.plan.length)
+            page.recast(page.index + 1, 2, true);
     }
 
     // ── Camera ───────────────────────────────────────────────────────────
@@ -671,7 +678,7 @@ Item {
         old.slot.move(220, Easing.OutQuad, true);
     }
 
-    // `force` makes the current line's scene again, for a drop.
+    // `force` makes the current line's scene again.
     function sync(force: bool): void {
         // nextSong() is about to.
         if (page.songDue)
@@ -758,6 +765,8 @@ Item {
         if (page.spare?.line === line || page.songDue || !page.soon || stage.width <= 0 || !(page.lines[line]?.text ?? "").trim())
             return;
         page.dropSpare();
+        // Now, so that the scene made here is the one that is shown.
+        page.decide(line);
         const kind = page.sceneFor(line).scene;
         // The others move from the moment they are made.
         if (!Folio.engineOf(kind))
@@ -784,9 +793,11 @@ Item {
             return;
         page.songDue = false;
         page.live = ({});
+        page.decided = ({});
         page.dropSpare();
         page.restFrom = 0;
         page.changing = true;
+        page.planned = page.allWords();
         page.sync(true);
         page.changing = false;
     }
@@ -805,13 +816,26 @@ Item {
         moved.restart();
         Qt.callLater(page.nextSong);
     }
+    property string planned: ""
+    function allWords(): string {
+        return page.lines.map(line => line.text).join("\n");
+    }
     function replan(): void {
         if (!page.dropSpare)
             return;
         if (page.songDue)
             return;
-        page.live = ({});
         page.dropSpare();
+        // The same words once more, with a line of them up: it stays, and so does
+        // the scene that the lines after it were given.
+        const front = page.front, words = page.allWords();
+        const same = words === page.planned && front && front.shownLine >= 0 && front.shownLine === page.index
+            && front.kind === page.sceneFor(page.index).scene;
+        page.planned = words;
+        if (same)
+            return;
+        page.live = ({});
+        page.decided = ({});
         // The song's title can stay up while its lyrics come in.
         if (page.front?.look && page.resting && page.lookNow() === page.front.look) {
             page.turn("", null);
@@ -861,6 +885,7 @@ Item {
         // Opened in the middle of a break.
         if (page.resting && page.index >= 0)
             page.restFrom = page.pos;
+        page.planned = page.allWords();
         page.sync(false);
     }
 
