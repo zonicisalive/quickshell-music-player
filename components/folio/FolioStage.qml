@@ -25,6 +25,7 @@ FolioScene {
         const own = words.slice(part.first, part.last + 1), last = own[own.length - 1];
         if (own.length === 1)
             return own[0];
+        const felt = own.find(word => word.feel);
         // On two lines where one would be long, as even as they go.
         const wides = own.map(word => page.em(face, word.text)), all = wides.reduce((sum, w) => sum + w + 0.3, -0.3);
         let cut = 0, least = all;
@@ -35,7 +36,9 @@ FolioScene {
                 cut = i;
             }
         }
-        return { text: own.map((word, i) => (i === 0 ? "" : i === cut ? "\n" : " ") + word.text).join(""), em: least, rows: cut > 0 ? 2 : 1, t: own[0].t, d: last.t + last.d - own[0].t, key: own.some(word => word.key) };
+        return { text: own.map((word, i) => (i === 0 ? "" : i === cut ? "\n" : " ") + word.text).join(""), em: least, rows: cut > 0 ? 2 : 1, t: own[0].t, d: last.t + last.d - own[0].t, key: own.some(word => word.key),
+            // One of them may show what it means; then all of them do.
+            feel: felt?.feel, bits: felt?.bits, feelAt: felt?.t };
     })
     readonly property var cast: {
         const next = scene.page.lines[scene.lineIndex + 1]?.time ?? Number.POSITIVE_INFINITY;
@@ -209,6 +212,10 @@ FolioScene {
         transform: Matrix4x4 { id: turn }
 
         Component.onCompleted: {
+            const drawn = ["flat", "front"].includes(face.side) ? face.it.marks : ["cap", "top"].includes(face.side) ? face.it.tops
+                : face.side === "flank" ? face.it.flanks : undefined;
+            if (drawn && (!scene.page.light || face.it.needed))
+                marksComponent.createObject(face, { of: face, list: drawn });
             if (face.word >= 0) {
                 const holder = face.it.half !== undefined ? halfComponent.createObject(face) : face;
                 face.text = textComponent.createObject(holder, { of: face });
@@ -289,7 +296,7 @@ FolioScene {
             horizontalAlignment: Text.AlignHCenter
             lineHeight: 0.9
             // Only a word by itself can act; a few together have but the accent.
-            sungWord: cue?.hold !== undefined && of.word === text.it.word ? cue : null
+            sungWord: (cue?.hold !== undefined || cue?.feel) && of.word === text.it.word ? cue : null
             text: scene.page.shape(scene.face, text.cue?.text ?? "")
             x: of.bare ? 0 : (parent.width - width) / 2 - (text.it.half ?? 0) * parent.width / 2 + (text.it.aside ?? 0)
             y: of.bare ? 0 : (parent.height - height) / 2 + (text.it.low ?? 0)
@@ -312,6 +319,32 @@ FolioScene {
             border.color: of.ink > 0.5 ? scene.paper : scene.ink
             // Fainter where it is only a crate or a car.
             opacity: of.side === "front" || of.it.half !== undefined || of.word < 0 ? 0.45 : 1
+        }
+    }
+    // What is drawn on a face; stage.js says how.
+    Component {
+        id: marksComponent
+        Item {
+            id: marks
+            required property var of
+            required property var list
+            anchors.fill: parent
+            opacity: 1 - of.fog
+            Repeater {
+                model: marks.list.length
+                Rectangle {
+                    required property int index
+                    readonly property var it: marks.list[index]
+                    width: it[2] < 0 ? -it[2] * marks.width : it[2] * marks.height
+                    height: it[3] * marks.height
+                    x: it[0] * marks.width - width / 2
+                    y: it[1] * marks.height - height / 2
+                    radius: Math.min(width, height) / 2 * (it[5] ?? 0)
+                    rotation: it[6] ?? 0
+                    antialiasing: true
+                    color: it[4] >= 2 ? ColorUtils.mix(scene.ink, scene.paper, it[4] - 2) : Qt.alpha(it[4] < 0 ? scene.paper : scene.ink, Math.abs(it[4]))
+                }
+            }
         }
     }
     // The windows of a house, some with a light on.

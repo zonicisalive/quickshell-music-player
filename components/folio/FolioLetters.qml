@@ -55,6 +55,7 @@ FolioScene {
     }
 
     FolioKnock { id: knock; scene: scene }
+    Component { id: actorComponent; FolioActor {} }
 
     Item {
         id: block
@@ -111,6 +112,37 @@ FolioScene {
                 height: spot.h * (clip ? 1.12 : 1)
                 clip: scene.recipe.clip === true && p < 1 && scene.path === "flat"
 
+                // A word that shows what it means; its letters do the rest by themselves.
+                property var actor: null
+                readonly property var mood: modelData.feel ? { t: modelData.t, d: modelData.d, feel: modelData.feel, bits: modelData.bits } : null
+                onLitChanged: {
+                    word.play();
+                    scene.touch();
+                }
+                Component.onCompleted: word.play()
+                function play(): void {
+                    if (word.lit && word.mood && !word.actor)
+                        word.actor = actorComponent.createObject(word, { page: scene.page, sungWord: word.mood });
+                }
+                opacity: word.actor?.move ? word.actor.move[5] : 1
+                transform: Matrix4x4 {
+                    matrix: {
+                        const move = word.actor?.move;
+                        if (!move)
+                            return Qt.matrix4x4();
+                        const much = word.actor.vigour, size = word.spot.size, w = word.width, h = word.height, room = Math.min(1, 2.6 * size / Math.max(1, w));
+                        const sx = 1 + Math.min(move[2] * much, 0.16 * size / Math.max(1, w)), sy = 1 + move[3] * much, r = move[4] * much * room * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+                        return Qt.matrix4x4(c * sx, -s * sy, 0, w / 2 - c * sx * w / 2 + s * sy * h / 2 + move[0] * much * size,
+                                            s * sx, c * sy, 0, h / 2 - s * sx * w / 2 - c * sy * h / 2 + move[1] * much * size, 0, 0, 1, 0, 0, 0, 0, 1);
+                    }
+                }
+                Loader {
+                    anchors.fill: parent
+                    z: -1
+                    active: word.actor?.bits ?? false
+                    sourceComponent: FolioFeel { actor: word.actor; kind: word.modelData.feel; size: word.spot.size; tone: word.modelData.key ? scene.page.accentFor(scene.ink) : scene.ink; seed: word.index * 7 }
+                }
+
                 // What stays as it is about each letter: where it is from the middle of the
                 // block, when its turn is, and which way it comes from.
                 readonly property var cells: parts.map((part, j) => {
@@ -123,7 +155,6 @@ FolioScene {
                 onCellsChanged: scene.touch()
                 onPChanged: scene.touch()
                 onJumpChanged: scene.touch()
-                onLitChanged: scene.touch()
                 property bool shown: false
 
                 function place(drift: real): void {

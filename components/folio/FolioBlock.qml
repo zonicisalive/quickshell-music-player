@@ -18,10 +18,13 @@ FolioScene {
     property var lines: []
 
     property real roll: 0
-    Behavior on roll { enabled: Appearance.animationsEnabled; SpringAnimation { spring: 1.5; damping: 0.2; epsilon: 0.05 } }
+    // Over and still: anything that swings after it is in the way of reading.
+    Behavior on roll { enabled: Appearance.animationsEnabled; NumberAnimation { duration: scene.quick > 0.5 ? 420 : 620; easing.type: Easing.InOutCubic } }
+    // On edge it is wider than it is lying flat; held back so that it doesn't come at the viewer.
+    readonly property real edge: Math.abs(Math.sin(2 * roll * Math.PI / 180))
     // Swings in from the side.
     property real entry: 1
-    Behavior on entry { enabled: Appearance.animationsEnabled; SpringAnimation { spring: 1.2; damping: 0.2; epsilon: 0.001 } }
+    Behavior on entry { enabled: Appearance.animationsEnabled; SpringAnimation { spring: 1.4; damping: 0.32; epsilon: 0.001 } }
 
     leaveDuration: 420
     opacity: 1 - leaveT * leaveT
@@ -51,10 +54,10 @@ FolioScene {
 
     FolioSpace {
         id: room
-        yaw: 16 * Math.sin(scene.page.clock * 0.5 + scene.lineIndex) * Math.min(1.4, scene.page.moveStrength)
-            + 110 * scene.entry * scene.way + scene.leaveT * 70 * scene.way
-        pitch: 9 * Math.sin(scene.page.clock * 0.37 + 1) * Math.min(1.4, scene.page.moveStrength) - 25 * scene.entry
-        zoom: (1 - 0.5 * scene.entry) * (1 - 0.6 * scene.leaveT) * (1 + 0.03 * scene.page.pulse)
+        yaw: 7 * Math.sin(scene.page.clock * 0.5 + scene.lineIndex) * Math.min(1.4, scene.page.moveStrength)
+            + 75 * scene.entry * scene.way + scene.leaveT * 70 * scene.way
+        pitch: 4 * Math.sin(scene.page.clock * 0.37 + 1) * Math.min(1.4, scene.page.moveStrength) - 25 * scene.entry
+        zoom: (1 - 0.5 * scene.entry) * (1 - 0.6 * scene.leaveT) * (1 + 0.015 * scene.page.pulse) * (1 - 0.2 * scene.edge)
         aimZ: scene.h / 2
 
         // The bar: four long sides and two ends, each a little lighter the

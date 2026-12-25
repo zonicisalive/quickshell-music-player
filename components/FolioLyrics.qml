@@ -7,6 +7,7 @@ import "../common"
 import "../services"
 import "folio"
 import "folio/folio.js" as Folio
+import "folio/feel.js" as Feel
 import "lyricsWords.js" as LyricsWords
 
 // Folio: lyrics as moving type on a printed page. Two tones only, tinted by the
@@ -87,6 +88,8 @@ Item {
         const line = page.sceneFor(index);
         const sung = Folio.perform(words, (page.lines[index]?.words?.length ?? 0) > 0,
             page.accent !== null && ((page.plan[index]?.dark ?? false) || line.drop === true));
+        if (page.acting && page.feeling)
+            return Feel.felt(sung, page.lines[index - 1]?.text);
         return page.acting ? sung : sung.map((word, i) => Object.assign({ key: word.key }, words[i]));
     }
 
@@ -142,6 +145,8 @@ Item {
     // ── Singing ──────────────────────────────────────────────────────────
     // Words act out how they are sung; see FolioActor.
     readonly property bool acting: Config.options?.media?.folioActing ?? true
+    // Some words show what they mean, like "fire" and "fall"; see feel.js.
+    readonly property bool feeling: Config.options?.media?.folioFeelings ?? true
     // How hard the voice is pushing at this moment, and how hushed it is. About
     // one word in twenty of an ordinary song counts as shouted.
     function shoutNow(): real {
@@ -507,6 +512,21 @@ Item {
         return Object.assign({}, shape, { cx: shape.cx + stage.x, cy: shape.cy + stage.y });
     }
 
+    // Which way the next line of the same scene lies.
+    readonly property var onward: ({
+        steps: { x: 0.62, y: 0.62 }, fold: { x: 0, y: 0.9 }, turn: { x: 1, y: 0 }, headline: { x: 0, y: 1 },
+        stamp: { x: 0, y: 1 }, tower: { x: 0, y: -0.7, fades: true }, score: { x: 0.75, y: 0, fades: true }, chant: { x: 1.1, y: 0, along: true },
+        cuts: { x: 0, y: 1 }, dial: { turn: 70, about: 1.1 }, depth: { into: 4 }, horizon: { into: 3, alone: true },
+        // Their letters come one by one, so it is the last line that has to go, and the
+        // way the new one comes.
+        rise: { x: 0, y: 1, alone: true }, hail: { x: 0, y: -1, alone: true }, zipper: { x: 1, y: 0, alone: true }, bloom: { into: 2.4, alone: true },
+        marbles: { x: -1, y: 0, alone: true }, taffy: { x: 0, y: 1, alone: true }, confetti: { x: 0, y: -1, alone: true }, topple: { turn: -80, about: 1.2, alone: true },
+        rainbow: { turn: 70, about: 1.4, alone: true }, hammock: { turn: -60, about: -0.6, alone: true }, tide: { x: 1, y: 0, alone: true },
+        slope: { x: 1, y: 0.4, alone: true }, hop: { x: 1, y: 0, alone: true }, breathe: { into: 1.7, alone: true },
+        water: { x: 0, y: 1 }, twist: { turn: 75, about: 1.4 }, bubble: { into: 3 }, fluted: { x: 1, y: 0 }, melt: { x: 0, y: -1 }, mosaic: { x: 1, y: 0 }, dots: { into: 3 },
+        slits: { x: 0, y: 1 }, bleed: { into: 2.4 }, flag: { x: 1, y: 0 }, trails: { x: 1, y: 0 }, fringe: { x: -1, y: 0 }
+    })
+
     // Send the old scene off and bring the new one in as one movement.
     function join(old: Item, next: Item, kind: string, line: int): void {
         const flips = page.turnedTo !== page.dark;
@@ -541,6 +561,38 @@ Item {
             turnover.cancel();
             flare.cancel();
             cross.start(old, next, page.front.kind, line, flips, page.hurried(line) ? 380 : page.quickAt(line) > 0.5 ? 560 : 860);
+            return;
+        }
+        // Once more what only faded out and in again: on to its next bit, both of them on
+        // one sheet, so that they are never over each other.
+        const on = again && !flips && page.sceneFor(line).drop !== true ? page.onward[kind] : undefined;
+        if (on) {
+            const W = page.width, H = page.height, time = page.hurried(line) ? 300 : page.quickAt(line) > 0.5 ? 440 : 640;
+            old.hold();
+            if (on.turn) {
+                for (const slot of [old.slot, next.slot])
+                    Object.assign(slot, { originX: W / 2, originY: H * on.about });
+                old.slot.farAngle = -on.turn;
+                next.slot.farAngle = on.turn;
+                old.slot.farAlpha = 0;
+            } else if (on.into) {
+                Object.assign(old.slot, { farScale: on.into, farAlpha: 0 });
+                Object.assign(next.slot, { farScale: 1 / on.into, farAlpha: 0 });
+            } else {
+                // A band goes on the way it lies.
+                const lean = on.along ? Math.tan((old.departure()?.angle ?? 0) * Math.PI / 180) : 0;
+                const x = on.x * W, y = on.y * H + x * lean, left = on.fades ? 0 : 1;
+                Object.assign(old.slot, { farX: -x, farY: -y, farAlpha: left });
+                Object.assign(next.slot, { farX: x, farY: y, farAlpha: left });
+            }
+            if (on.alone) {
+                old.slot.move(time * 0.6, Easing.InOutQuad, true);
+                next.slot.wait(time * 0.25);
+            } else {
+                old.slot.move(time, Easing.OutQuart, true);
+                next.slot.move(time, Easing.OutQuart, false);
+            }
+            page.turn("", null);
             return;
         }
         // Fast lines. In the scenes made for them a block of the last one flies over
@@ -678,6 +730,21 @@ Item {
         old.slot.move(220, Easing.OutQuad, true);
     }
 
+    property string madeFor: ""
+    function sizeNow(): string { return Math.round(stage.width) + "x" + Math.round(stage.height); }
+
+    // A line that has been going for a while when the page gets to it: opened just
+    // now, back in sight, or after a jump in the song. Its words would all come in at
+    // once, in a hurry; it is set up out of sight and comes up as it is. With hardly
+    // any of it left, the page stays empty until the next one.
+    readonly property real missed: 0.7
+    function lateFor(index: int): bool {
+        return !page.wordless && page.pos - (page.lines[index]?.time ?? page.pos) > page.missed;
+    }
+    function nearlyOver(index: int): bool {
+        return page.lateFor(index) && (page.lines[index + 1]?.time ?? Number.POSITIVE_INFINITY) - page.pos < 1.1;
+    }
+
     // `force` makes the current line's scene again.
     function sync(force: bool): void {
         // nextSong() is about to.
@@ -695,6 +762,13 @@ Item {
             return;
         }
         const old = front?.scene ?? null;
+        const late = want >= 0 && page.lateFor(want);
+        if (late && page.nearlyOver(want)) {
+            old?.leave();
+            page.front = null;
+            page.turn("", null);
+            return;
+        }
         if ((want < 0 && look === "") || stage.width <= 0 || stage.height <= 0) {
             page.join(old, null, "", want);
             page.front = null;
@@ -708,7 +782,8 @@ Item {
         const size = want >= 0 && page.hearing ? 0.84 + 0.16 * Math.min(1, beats.energy / 0.6) : 1;
         const ready = page.spare;
         page.spare = null;
-        if (ready && !force && ready.line === want && ready.kind === kind && ready.dark === page.dark) {
+        page.madeFor = page.sizeNow();
+        if (ready && !force && !late && ready.line === want && ready.kind === kind && ready.dark === page.dark) {
             // Not quite done yet, on a slow computer.
             if (!ready.scene) {
                 ready.making.forceCompletion();
@@ -734,7 +809,16 @@ Item {
             Object.assign(settings, { look: look, delay: page.changing && old ? 120 : 0 });
         page.newShot(want);
         const next = component.createObject(slot.body, settings);
-        page.join(old, next, kind, want);
+        if (late) {
+            // One after the other, without a join: that is for lines that follow on.
+            carrier.cancel();
+            cross.finish();
+            old?.leave();
+            slot.wait(Folio.engineOf(kind) ? 160 : 420);
+            page.turn("", null);
+        } else {
+            page.join(old, next, kind, want);
+        }
         page.front = { scene: next, shownLine: want, kind: kind, look: look };
     }
     // What was put off for later may come when the page has been taken down, and with
@@ -872,13 +956,15 @@ Item {
     // Later, not here: `dark` may be reading the plan at this very moment.
     onPlanChanged: Qt.callLater(page.replan)
     onLinesChanged: beats.forget()
-    onToneChanged: Qt.callLater(page.rebuild)
-    onActingChanged: Qt.callLater(page.rebuild)
-    // It is only known a moment after the page opens. Later on, with another
-    // cover, the lines to come take it up.
-    onAccentChanged: if (opening.running && !page.front?.look) Qt.callLater(page.rebuild)
-    onAccentedChanged: opening.restart()
-    Timer { id: opening; interval: 1000; running: true }
+    // Being told of these for the first time, as the page is made, is no change.
+    property bool made: false
+    onToneChanged: if (page.made) Qt.callLater(page.rebuild)
+    onActingChanged: if (page.made) Qt.callLater(page.rebuild)
+    // It is only known a moment after the page opens, or with another cover; the lines
+    // to come take it up. Only when it is switched on or off is the page set again.
+    onAccentChanged: if (switched.running && !page.front?.look) Qt.callLater(page.rebuild)
+    onAccentedChanged: if (page.made) switched.restart()
+    Timer { id: switched; interval: 1000 }
     Component.onCompleted: {
         page.shownDark = page.dark;
         page.turnedTo = page.dark;
@@ -887,6 +973,7 @@ Item {
             page.restFrom = page.pos;
         page.planned = page.allWords();
         page.sync(false);
+        page.made = true;
     }
 
     Component { id: slotComponent; FolioSlot {} }
@@ -958,7 +1045,12 @@ Item {
         }
         onWidthChanged: resettle.restart()
         onHeightChanged: resettle.restart()
-        Timer { id: resettle; interval: 120; onTriggered: page.rebuild() }
+        Timer {
+            id: resettle
+            interval: 120
+            // It gets its size while the page is still being made; nothing is made twice for that.
+            onTriggered: if (!page.front || page.madeFor !== page.sizeNow()) page.rebuild()
+        }
 
         FolioCarrier {
             id: carrier

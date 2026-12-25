@@ -192,16 +192,17 @@ Scope {
                 }
             }
             readonly property real seekStep: 5
-            readonly property real textScale: GlobalStates.mediaFullViewTextScale
+            // Kept in the settings, so it is as it was left the next time.
+            readonly property real textScale: Math.max(fullViewRoot.textScaleMin,
+                Math.min(fullViewRoot.textScaleMax, Config.options?.media?.fullViewTextScale ?? 1.0))
 
             readonly property real textScaleMin: 0.4
             readonly property real textScaleMax: 2.0
             readonly property real textScaleStep: 0.15
 
             function nudgeTextScale(delta: real): void {
-                GlobalStates.mediaFullViewTextScale = Math.round(Math.max(fullViewRoot.textScaleMin,
-                    Math.min(fullViewRoot.textScaleMax,
-                        GlobalStates.mediaFullViewTextScale + delta)) * 100) / 100;
+                Config.setNestedValue("media.fullViewTextScale", Math.round(Math.max(fullViewRoot.textScaleMin,
+                    Math.min(fullViewRoot.textScaleMax, fullViewRoot.textScale + delta)) * 100) / 100);
             }
 
             function cycleLyricsStyle(): void {
@@ -235,7 +236,7 @@ Scope {
                         fullViewRoot.nudgeTextScale(-fullViewRoot.textScaleStep);
                         event.accepted = true;
                     } else if (event.key === Qt.Key_0) {
-                        GlobalStates.mediaFullViewTextScale = 1.0;
+                        Config.setNestedValue("media.fullViewTextScale", 1.0);
                         event.accepted = true;
                     } else if (event.key === Qt.Key_M && volume.visible) {
                         volume.toggleMute();

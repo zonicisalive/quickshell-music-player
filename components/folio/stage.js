@@ -21,7 +21,11 @@
 // w, h, d in pixels; word, the index of what stands on it, set `size` big; ink, how
 // much of the page's ink it is made of, 0..1; line, only its outline. On its front:
 // inner, a fine line round the edge; windows, [across, down]; stripes, that many
-// slanting bars. These cost nothing as it moves. `fine` things are trimmings, left out
+// slanting bars; marks, small shapes drawn on it, `tops` on the top of a box and `flanks`
+// on its sides: [x, y, w, h, a, round, turned], x and y the middle as a share of the face,
+// w and h in heights of it, or w as a share of its width if it is below 0; `a` how strong,
+// in ink, or in paper below 0, and from 2 on solid. These cost nothing as it moves, and
+// are left out as well where the page is light, unless `needed`. `fine` things are trimmings, left out
 // where the page is kept light: they come after all others.
 
 var M = Folio.moved, X = Folio.turnedX, Y = Folio.turnedY, Z = Folio.turnedZ, S = Folio.scaled;
@@ -57,6 +61,8 @@ function steps(c, now, value, time, lead) {
     }
     return v;
 }
+// n upright marks in a row.
+function ups2(n, y, w, h, a, from, to) { var all = []; for (var k = 0; k < n; k++) all.push([from + (to - from) * k / (n - 1), y, w, h, a, 0]); return all; }
 function each(c, make) { var all = []; for (var i = 0; i < c.n; i++) all.push(make(i)); return all; }
 function sized(c, i, room, most) { return Math.min(c.rows[i] > 1 ? most * 0.68 : most, room / Math.max(0.6, c.em[i])); }
 // How far through the line, 0..1.
@@ -871,12 +877,32 @@ var plays = {
         gather: 0.85,
         face: "heavy",
         build: function (c) {
-            var R = c.W * 0.44, things = [{ kind: "disc", w: R * 2, h: R * 2, ink: 0.17, edge: true, role: 2, under: true, lift: 0 }];
-            [0.94, 0.86, 0.5, 0.42].forEach(function (k, n) { things.push({ kind: "disc", w: R * 2 * k, h: R * 2 * k, line: 0.003, ink: 0.42, role: 2, under: true, lift: 1 + n }); });
-            things.push({ kind: "disc", w: R * 0.6, h: R * 0.6, ink: 0.3, role: 2, under: true, lift: 6 }, { kind: "disc", w: R * 0.05, h: R * 0.05, ink: 0, role: 2, under: true, lift: 7 });
+            var R = c.W * 0.44, rings = [], strobe = [];
+            // Grooves in bands, the gaps between the songs, and the label with its print.
+            [0.985, 0.93, 0.915, 0.86, 0.845, 0.79, 0.735, 0.68, 0.665, 0.61, 0.555, 0.5, 0.485, 0.43, 0.38].forEach(function (k, n) { rings.push([0.5, 0.5, k, k, [2.24, 2.15][n % 2], 1]); });
+            rings.push([0.5, 0.5, 0.33, 0.33, 2.08, 1], [0.5, 0.5, 0.3, 0.3, 2.78, 1], [0.5, 0.5, 0.275, 0.275, 2.7, 1], [0.5, 0.415, 0.13, 0.022, -0.75], [0.5, 0.445, 0.08, 0.01, -0.5], [0.43, 0.5, 0.05, 0.05, -0.6, 1], [0.57, 0.5, 0.055, 0.01, -0.5], [0.57, 0.52, 0.04, 0.01, -0.5], [0.5, 0.57, 0.1, 0.01, -0.5], [0.5, 0.59, 0.07, 0.01, -0.5], [0.5, 0.5, 0.022, 0.022, 2.02, 1]);
+            for (var q = 0; q < 40; q++)
+                strobe.push([0.5 + 0.488 * Math.cos(q * Math.PI / 20), 0.5 + 0.488 * Math.sin(q * Math.PI / 20), 0.012, 0.012, 2.9, 1]);
+            var things = [];
+            function part(kind, w, h, d, x, y, z, ink, more) { things.push(Object.assign({ kind: kind, w: R * w, h: R * h, d: R * d, x: R * x, y: R * y, z: R * z, ink: ink, role: 6 }, more)); }
+            // The deck, with a frame round its top, feet, and the record's cover behind it.
+            part("box", 2.95, 0.15, 2.4, 0, 0.115, 0, 0.34, { under: true, lift: -2, tops: [[0.5, 0.5, -0.985, 0.98, 0.16], [0.5, 0.5, -0.975, 0.968, -0.3]], marks: [[0.5, 0.2, -1, 0.06, 0.4], [0.5, 0.86, -1, 0.1, -0.5], [0.08, 0.52, 0.9, 0.3, -0.6, 0.3], [0.08, 0.52, 0.66, 0.06, 0.9, 1]].concat(ups2(9, 0.52, 0.08, 0.36, -0.6, 0.8, 0.93)) });
+            part("panel", 1.05, 1.05, 0, -0.95, -0.42, -1.32, 0.6, { under: true, lift: -1, fine: true, rx: -10, rz: -4, radius: 0, edge: true, marks: [[0.5, 0.56, 0.62, 0.62, -0.7, 1], [0.5, 0.56, 0.42, 0.42, 0.6, 1], [0.5, 0.56, 0.14, 0.14, -0.8, 1], [0.32, 0.1, 0.46, 0.05, -0.7], [0.24, 0.17, 0.3, 0.025, -0.5]] });
+            things.push({ kind: "disc", w: R * 2.08, h: R * 2.08, ink: 0.55, role: 2, under: true, lift: 0, marks: [[0.5, 0.5, 0.965, 0.965, 2.12, 1]].concat(strobe) });
+            things.push({ kind: "disc", w: R * 2, h: R * 2, ink: 0.13, edge: true, role: 2, under: true, lift: 1, marks: rings, needed: true });
+            // The light on it stays where it is as it turns.
+            things.push({ kind: "disc", w: R * 1.96, h: R * 1.96, line: 0.001, ink: 0.2, role: 7, under: true, lift: 2, fine: true, marks: [[0.5, 0.5, 0.98, 0.07, 0.07, 0.4, 38], [0.5, 0.5, 0.98, 0.03, 0.09, 0.6, 41], [0.5, 0.5, 0.96, 0.12, 0.05, 0.4, 30]] });
+            // Start, the two speeds, a lamp, and the slider for the pitch.
+            part("disc", 0.24, 0.24, 0, 1.22, 0.034, 0.94, 0.75, { role: 8, under: true, lift: 3, marks: [[0.5, 0.5, 0.82, 0.82, -0.35, 1], [0.5, 0.5, 0.64, 0.64, 0.6, 1]] });
+            [0.86, 0.98].forEach(function (x, n) { part("disc", 0.075, 0.075, 0, x, 0.034, 1.02, n ? 0.9 : 0.5, { role: 8, under: true, lift: 3, fine: true }); });
+            part("disc", 0.05, 0.05, 0, 0.74, 0.034, 1.02, 1, { role: 9, under: true, lift: 3, fine: true });
+            part("panel", 0.16, 0.72, 0, 1.28, 0.034, 0.3, 0.2, { role: 8, under: true, lift: 3, radius: 0.2, fine: true, marks: [[0.5, 0.5, 0.02, 0.86, -0.9]].concat([0.12, 0.25, 0.37, 0.5, 0.63, 0.75, 0.88].map(function (y, n) { return [0.8, y, 0.04, 0.012, n === 3 ? 0.95 : 0.6]; })) });
+            part("box", 0.11, 0.05, 0.06, 1.28, 0.0, 0.32, 0.95, { fine: true, tops: [[0.5, 0.5, -1, 0.16, -0.8]] });
             each(c, function (i) { things.push({ kind: "word", word: i, size: sized(c, i, R * 1.05, R * 0.22), i: i, role: 0, under: true, lift: 8 }, { kind: "word", word: i, size: sized(c, i, c.W * 0.62, c.U * 0.3), i: i, role: 1 }); });
             // The arm, from its post to the groove.
-            things.push({ kind: "box", w: R * 1.03, h: R * 0.025, d: R * 0.03, ink: 0.85, role: 3 }, { kind: "box", w: R * 0.16, h: R * 0.04, d: R * 0.09, ink: 1, role: 4 }, { kind: "box", w: R * 0.13, h: R * 0.16, d: R * 0.13, ink: 0.7, role: 5 });
+            things.push({ kind: "disc", w: R * 0.4, h: R * 0.4, ink: 0.5, role: 5, flat: true, under: true, lift: 3, marks: [[0.5, 0.5, 0.86, 0.86, -0.4, 1], [0.5, 0.5, 0.66, 0.66, 0.35, 1]] }, { kind: "box", w: R * 0.13, h: R * 0.16, d: R * 0.13, ink: 0.7, role: 5, marks: [[0.5, 0.3, -1, 0.08, -0.5], [0.5, 0.7, -1, 0.08, -0.5]] });
+            [[1.03, 0.025, 0.03, 0.52, 0.85], [0.17, 0.04, 0.09, 1.12, 1], [0.03, 0.02, 0.1, 1.16, 0.9], [0.16, 0.11, 0.11, -0.16, 0.95], [0.03, 0.13, 0.13, -0.09, 0.4], [0.05, 0.05, 0.05, 1.02, 0.5]].forEach(function (one, n) { things.push({ kind: "box", w: R * one[0], h: R * one[1], d: R * one[2], x: R * one[3], z: n === 2 ? R * 0.08 : 0, ink: one[4], role: 3, fine: n > 1 && n !== 3, marks: n === 3 ? ups2(4, 0.5, 0.05, 1, -0.4, 0.15, 0.85) : undefined }); });
+            things.push({ kind: "box", w: R * 0.03, h: R * 0.05, d: R * 0.03, ink: 1, role: 3, x: R * 1.15, y: R * 0.04, z: 0, fine: true });
             return { things: things, R: R };
         },
         frame: function (c, s, now, drift) {
@@ -887,10 +913,17 @@ var plays = {
                 poses: s.things.map(function (it) {
                     if (it.role === 2)
                         return { m: chain(M(0, -it.lift * 0.4, 0), disc, Z(-go * P)), a: out((now + 0.8) / 0.6) };
+                    if (it.role === 7)
+                        return { m: chain(M(0, -it.lift * 0.4, 0), disc), a: out((now + 0.8) / 0.6) };
+                    if (it.role > 5) {
+                        var place = M(it.x, low + it.y, -R * 0.5 + it.z), a_ = out((now + 0.8) / 0.6);
+                        return it.role === 6 ? { m: chain(place, X(it.rx || 0), Z(it.rz || 0)), a: a_ }
+                            : { m: chain(place, X(90)), a: a_, ink: it.role === 9 ? (Math.sin(drift * 4) > 0 ? 1 : 0.35) : undefined };
+                    }
                     if (it.role > 2) {
                         // Lifts a hair as the record jumps to the next word.
                         var post = chain(M(R * 1.02, low - R * 0.137, -R * 1.12), Y(-128 + 5 * u + 1.2 * Math.sin(drift * 2.2)), Z(-5));
-                        return { m: it.role === 5 ? M(R * 1.02, low - R * 0.04, -R * 1.12) : chain(post, M(it.role === 3 ? R * 0.52 : R * 1.12, 0, 0)), a: out((now + 0.7) / 0.6) };
+                        return { m: it.flat ? chain(M(R * 1.02, low + R * 0.034, -R * 1.12), X(90)) : it.role === 5 ? M(R * 1.02, low - R * 0.04, -R * 1.12) : chain(post, M(it.x, it.y || 0, it.z)), a: out((now + 0.7) / 0.6) };
                     }
                     var off = it.i - go, age = now - c.t[it.i] + 0.16, down = it.i + 1 < c.n ? soft((now - c.t[it.i + 1] + 0.38) / 0.2) : 0, up = age <= 0 ? 0 : spring(age, 1.5, 6) * (1 - down);
                     if (it.role === 0)
@@ -941,40 +974,70 @@ var plays = {
         }
     },
 
-    // Pieces hopping over a chequered board.
+    // Chessmen on a board: each word is a piece that leaps in by a knight's move, and
+    // takes a pawn where it lands.
     chess: {
         gather: 0.75,
         face: "heavy",
         build: function (c) {
-            var q = c.U * 0.56, things = [], at = [], col = 0;
-            each(c, function (i) { var way = [0, 1, -1, 0, -1, 1][(i + c.seed) % 6]; at.push({ x: way * q, z: i * q * 1 }); });
-            for (var z = -2; z < c.n + 2; z++)
-                for (var x = -2; x <= 2; x++)
-                    if ((x + z + 40) % 2)
-                        things.push({ kind: "panel", w: q, h: q, ink: 0.24, role: 2, x: x * q, z: z * q, row: z, under: true, radius: 0 });
+            var U = c.U, q = U * 0.34, things = [], at = [];
+            each(c, function (i) { at.push({ x: ((i + c.seed) % 2 ? -1.5 : 0.5) * q, z: i * q }); });
+            // The board, a rank at a time; eight of them go round.
+            for (var r = 0; r < 8; r++) {
+                var cells = [];
+                for (var k = 0; k < 4; k++)
+                    cells.push([(2 * k + r % 2 + 0.5) / 8, 0.5, -0.125, 1, 0.3]);
+                things.push({ kind: "box", w: q * 8, h: U * 0.09, d: q, ink: 0.26, role: 2, r: r, under: true, tops: cells, needed: true, marks: [[0.5, 0.3, -1, 0.1, 0.3]] });
+            }
             each(c, function (i) {
-                var size = sized(c, i, c.W * 0.56, c.U * 0.25);
-                things.push({ kind: "disc", w: size * c.em[i], h: q * 0.4, ink: 0.7, role: 1, i: i, under: true, lift: 1 }, { kind: "word", word: i, size: size, i: i, role: 0 });
+                var size = sized(c, i, c.W * 0.46, U * 0.2), w = Math.max(U * 0.42, size * c.em[i] + U * 0.17), h = size * c.rows[i] + U * 0.13, top = -U * 0.08 - h, shade = i % 2 ? 0.88 : 1;
+                function part(kind, w, h, d, ox, oy, ink, more) { things.push(Object.assign({ kind: kind, w: w, h: h, d: d, ox: ox, oy: oy, ink: ink, i: i, role: 1 }, more)); }
+                part("box", w + U * 0.08, U * 0.05, U * 0.27, 0, -U * 0.025, 0.72);
+                part("box", w * 0.9, U * 0.03, U * 0.2, 0, -U * 0.065, 0.5);
+                part("box", w, h, U * 0.15, 0, top + h / 2, shade, { word: i, size: size, inner: true });
+                // A castle, a bishop or a king.
+                if ((i + c.seed) % 3 === 0)
+                    [-0.4, 0, 0.4].forEach(function (x) { part("box", w * 0.2, U * 0.05, U * 0.15, x * w, top - U * 0.025, shade); });
+                else if ((i + c.seed) % 3 === 1) {
+                    part("box", w * 0.4, U * 0.025, U * 0.13, 0, top - U * 0.0125, 0.6);
+                    part("disc", U * 0.11, U * 0.11, 0, 0, top - U * 0.07, shade, { shine: true });
+                } else {
+                    part("box", w * 0.4, U * 0.03, U * 0.13, 0, top - U * 0.015, 0.6);
+                    part("box", U * 0.03, U * 0.12, U * 0.03, 0, top - U * 0.09, shade);
+                    part("box", U * 0.09, U * 0.03, U * 0.03, 0, top - U * 0.1, shade);
+                }
+                if (i > 0) {
+                    things.push({ kind: "box", w: U * 0.12, h: U * 0.03, d: U * 0.12, oy: -U * 0.015, ink: 0.6, i: i, role: 0, fine: true }, { kind: "box", w: U * 0.06, h: U * 0.1, d: U * 0.06, oy: -U * 0.08, ink: 0.7, i: i, role: 0, fine: true },
+                        { kind: "disc", w: U * 0.085, h: U * 0.085, oy: -U * 0.155, ink: 0.85, i: i, role: 0, fine: true });
+                }
             });
             return { things: things, at: at, q: q };
         },
         frame: function (c, s, now, drift) {
-            var go = steps(c, now, function (i) { return i; }, 0.55), q = s.q, u = share(c, now), floor = c.U * 0.17;
+            var U = c.U, q = s.q, go = steps(c, now, function (i) { return i; }, 0.6), u = share(c, now), floor = U * 0.34, first = Math.floor(go) - 3, land = 0.34;
             return {
-                look: { x: steps(c, now, function (i) { return s.at[i].x * 0.8; }, 0.6), z: go * q, pitch: -31 + 7 * Math.sin(u * 5), yaw: c.side * (27 * Math.cos(u * 3.4)), zoom: 1 },
+                look: { x: steps(c, now, function (i) { return s.at[i].x * 0.85; }, 0.6), y: floor - U * 0.25, z: go * q, pitch: -23 + 4 * Math.sin(u * 4), yaw: c.side * (17 - 32 * u), zoom: 1 },
                 poses: s.things.map(function (it) {
                     if (it.role === 2) {
-                        var near = Math.abs(it.row - go);
-                        return near > 3.4 ? null : { m: chain(M(it.x, floor, it.z), X(90)), a: hold(3.4 - near) * hold(now + 1) };
+                        var rank = first + ((it.r - first) % 8 + 8) % 8;
+                        return rank < -3 || rank > c.n + 1 ? null : { m: M(0, floor + U * 0.045, rank * q), a: hold((now + 1.1) * 3) * hold((rank - go + 3) * 2) };
                     }
-                    var age = now - c.t[it.i] + 0.3;
-                    if (age <= 0 || it.i < go - 3)
+                    var to = s.at[it.i], age = now - c.t[it.i] + land - 0.04, on = age - land;
+                    if (it.role === 0) {
+                        // Knocked off as the piece comes down.
+                        if (it.i > go + 1.7 || on > 0.8)
+                            return null;
+                        var f = Math.max(0, on + 0.03), way = (it.i % 2 ? 1 : -1) * c.side;
+                        return { m: chain(M(to.x + way * f * U * 2.2, floor - f * U * 1.9 + f * f * U * 4.4, to.z + f * U * 0.7), Z(way * f * 520), M(0, it.oy, 0)), a: hold((go + 1.7 - it.i) * 4) };
+                    }
+                    if (age <= 0 || it.i < go - 2.9)
                         return null;
-                    var f = hold(age / 0.34), from = it.i ? s.at[it.i - 1] : { x: 0, z: -q * 2 }, to = s.at[it.i], x = from.x + (to.x - from.x) * f, z = from.z + (to.z - from.z) * f, hop = Math.sin(Math.PI * f) * c.U * 0.42;
-                    var squash = 0.24 * swing(age - 0.34, 2.6, 7), old = it.i + 1 < c.n ? hold((now - c.t[it.i + 1] + 0.42) * 8) : 0;
-                    if (it.role === 1)
-                        return { m: chain(M(x, floor - 1, z + q * 0.06), X(90)), a: 0.2 * (1 - hop / c.U) * (1 - old) };
-                    return { m: chain(M(x, floor - hop, z), Z(-16 * Math.sin(2 * Math.PI * f) * c.side), wide(1 + squash, 1 - squash), M(0, -it.size * 0.42 * c.rows[it.i], 0)), a: hold(age * 9) * (1 - old) * hold(2.2 - go + it.i) };
+                    var g = hold(age / land), way_ = to.x > 0 ? 1 : -1, x = to.x + way_ * 3 * q * (1 - g), z = to.z - q * 0.4 * (1 - g), hop = Math.sin(Math.PI * Math.min(1, 0.12 + 0.88 * g)) * U * 0.34;
+                    // What is on the board already gives a start at every new one.
+                    for (var k = it.i + 1; k < Math.min(c.n, it.i + 3); k++)
+                        hop += Math.abs(swing(now - c.t[k] + 0.04, 3, 9)) * U * 0.05;
+                    var squash = 0.1 * swing(on, 3, 9);
+                    return { m: chain(M(x, floor - hop, z), Z(way_ * 9 * Math.sin(Math.PI * g)), wide(1 + squash, 1 - squash), M(it.ox, it.oy, 0)), a: hold(age * 20) * hold((it.i - go + 2.9) * 3) };
                 })
             };
         }

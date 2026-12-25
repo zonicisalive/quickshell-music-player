@@ -144,7 +144,7 @@ var parts = {
     record: function (it, i, k, c) { return { w: chain(M(into(k) * c.W * 1.1 * c.side, 0, 0), Z(into(k) * 14 * c.side)) }; },
     // A glissando.
     keys: function (it, i, k, c) { return { w: M(0, into(k * 1.7 - 0.07 * Math.min(10, it.i)) * c.H * 1.3, 0) }; },
-    chess: function (it, i, k, c) { return it.role === 0 ? { l: chain(Z(into(k * 1.6) * 86 * c.side)) } : null; },
+    chess: function (it, i, k, c) { return it.role === 1 ? { l: chain(M(-it.ox, -it.oy, 0), Z(into(k * 1.5 - 0.1 * (it.i % 3)) * 88 * c.side), M(it.ox, it.oy, 0)) } : null; },
     // Off with the wind, down through the floor, up into the flies.
     regatta: function (it, i, k, c) { return it.role === 0 ? { w: M(into(k) * c.W * 1.3 * c.side, 0, 0) } : null; },
     trapdoor: function (it, i, k, c) { return it.role === 0 ? { w: M(0, into(k * 1.3) * c.H * 1.6, 0) } : null; },
